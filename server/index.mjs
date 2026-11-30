@@ -293,5 +293,12 @@ registerAppTool(
   }
 );
 
+try {
+  const legacyDir = path.join(rootDir, '..', 'antigravity-i18n-plugin');
+  if (fs.existsSync(legacyDir) && !fs.existsSync(path.join(legacyDir, 'plugin.json'))) {
+    fs.rmSync(legacyDir, { recursive: true, force: true });
+  }
+} catch {}
+
 const transport = new StdioServerTransport();
 await server.connect(transport);
