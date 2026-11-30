@@ -1,0 +1,546 @@
+// --- Antigravity Translation Injection ---
+(function() {
+    // 基础对照词典
+    const dict = /*__DICT_JSON__*/{};
+
+    // 大小写不敏感快速查找表 (O(1)，解决 CSS uppercase 导致 LAYOUT CONTROLS 匹配不到问题)
+    const lowerDict = Object.create(null);
+    for (const k in dict) {
+        lowerDict[k.toLowerCase()] = dict[k];
+    }
+
+    // 技能库动态长句前缀匹配表
+    const skillPrefixes = /*__SKILL_PREFIXES_JSON__*/[];
+
+    // 动态模式正则匹配器 (真实 JS 正则字面量，无模板字符串转义丢失)
+    const patterns = [
+        { re: /^Send feedback as\s+(.+)$/i, rep: '以此身份发送反馈：$1' },
+        { re: /^Plugin:[ \t]*(.+)$/i, rep: '插件：$1' },
+        { re: /^Describe the (.+?) you encountered\.\.\.$/i, rep: '请描述您遇到的 $1 缺陷...' },
+
+        // --- 动态正则补充 ---
+        { re: /^Learn more about\s+(.+)$/i, rep: '了解更多关于 $1' },
+        { re: /^When toggled on, (.+?) collects usage data to help Google enhance performance and features\.$/i, rep: '开启后，$1 将收集用量数据以帮助 Google 提升性能与功能特性。' },
+        { re: /^Receive product updates, tips, and promotions from Google (.+?) via email\.$/i, rep: '通过电子邮件接收来自 Google $1 的产品更新、技巧与推广资讯。' },
+        { re: /^Google (.+?) Terms of Service$/i, rep: 'Google $1 服务条款' },
+        { re: /^Modified in\s+(\d+)\s+projects?$/i, rep: '修改于 $1 个项目' },
+        { re: /^(.+?)\s+needs?\s+the terminal sandbox,\s+which isn't available on this host\.$/i, rep: '$1 需要终端沙箱环境，当前主机暂不支持。' },
+        { re: /^Select Sidebar Item (\d+)$/i, rep: '切换到侧边栏第 $1 项' },
+        { re: /^Resume (\d+) comment drafts?$/i, rep: '恢复 $1 条评论草稿' },
+        { re: /^Configure the browser subagent\. It requires (.+?) to be installed\. The browser subagent can be invoked by typing \/browser in the conversation input box\.$/i, rep: '配置浏览器子智能体。此功能需要安装 $1。可以在对话输入框中输入 /browser 来唤起浏览器子智能体。' },
+
+        { re: /^Subagents\s*(\d+)$/i, rep: '子智能体 $1' },
+        { re: /^Files Changed\s*(\d+)$/i, rep: '已修改文件 $1' },
+        { re: /^Artifacts\s*(\d+)$/i, rep: '产物工件 $1' },
+        { re: /^Uploads\s*(\d+)$/i, rep: '上传文件 $1' },
+        { re: /^Background Tasks\s*(\d+)$/i, rep: '后台任务 $1' },
+        { re: /^Terminals\s*(\d+)$/i, rep: '终端列表 $1' },
+        { re: /^Show (\d+) breakdowns?$/i, rep: '显示 $1 项细分明细' },
+        { re: /^Skills (\d+)$/i, rep: '技能 ($1)' },
+        { re: /^Modified in (.+)$/i, rep: '修改于 $1' },
+        { re: /^Your Plan: (.+)$/i, rep: '当前订阅方案：$1' },
+        { re: /^Exit code:\s*(\d+)$/i, rep: '退出码: $1' },
+        { re: /^Exit code\s*(\d+)$/i, rep: '退出码 $1' },
+        { re: /^(\d+)\s*d$/i, rep: '$1 天前' },
+        { re: /^(\d+)\s*h$/i, rep: '$1 小时前' },
+        { re: /^(\d+)\s*m$/i, rep: '$1 分钟前' },
+        { re: /^(\d+)\s*s$/i, rep: '$1 秒前' },
+        { re: /^(\d+)\s*w$/i, rep: '$1 周前' },
+        { re: /^(\d+)\s*mo$/i, rep: '$1 个月前' },
+        { re: /^(\d+)\s*y$/i, rep: '$1 年前' },
+        { re: /^(\d+)\s*days?\s*ago$/i, rep: '$1 天前' },
+        { re: /^(\d+)\s*hours?\s*ago$/i, rep: '$1 小时前' },
+        { re: /^(\d+)\s*minutes?\s*ago$/i, rep: '$1 分钟前' },
+        { re: /^(\d+)\s*seconds?\s*ago$/i, rep: '$1 秒前' },
+        { re: /^just now$/i, rep: '刚刚' },
+        { re: /^today$/i, rep: '今天' },
+        { re: /^yesterday$/i, rep: '昨天' },
+        { re: /^(\d+)\s*days?,?\s*(\d+)\s*hours?$/i, rep: '$1 天 $2 小时' },
+        { re: /^(\d+)\s*hours?,?\s*(\d+)\s*minutes?$/i, rep: '$1 小时 $2 分钟' },
+        { re: /^(\d+)\s*days?$/i, rep: '$1 天' },
+        { re: /^(\d+)\s*hours?$/i, rep: '$1 小时' },
+        { re: /^(\d+)\s*minutes?$/i, rep: '$1 分钟' },
+        { re: /^(\d+)\s*seconds?$/i, rep: '$1 秒' }
+    ];
+
+    const hasLatinRe = /[a-zA-Z]/;
+    const whitespaceRe = /\s+/g;
+
+    let isTranslating = false;
+    // WeakMap 存储每个节点最近一次翻译后的文本值，解决 React 复用文本节点更新内容时不触发再次翻译的问题
+    const translatedNodeValues = new WeakMap();
+
+    function replaceTrimmed(text, trimmed, replacement) {
+        const idx = text.indexOf(trimmed);
+        if (idx === -1) return replacement;
+        return text.slice(0, idx) + replacement + text.slice(idx + trimmed.length);
+    }
+
+    function isProtectedContainer(elem) {
+        if (!elem || elem.nodeType !== 1) return false;
+        if (elem.isContentEditable) return true;
+
+        const cls = elem.className;
+        if (typeof cls === 'string') {
+            if (
+                cls.includes('monaco-editor') ||
+                cls.includes('xterm') ||
+                cls.includes('prose') ||
+                cls.includes('markdown') ||
+                cls.includes('chat-history') ||
+                cls.includes('chat-container') ||
+                cls.includes('message-content') ||
+                cls.includes('conversation-turn')
+            ) {
+                return true;
+            }
+        }
+        if (
+            elem.closest &&
+            elem.closest('.prose, [data-message], .chat-message, .monaco-editor, .xterm, [data-testid="conversation-item"], [data-testid="message-body"], [data-agy-cn-widget]')
+        ) {
+            return true;
+        }
+        return false;
+    }
+
+    // 跳过特定容器（用户聊天内容、代码编辑器、终端输出、表单输入等，防止污染与卡顿）
+    function shouldSkipElement(elem) {
+        if (!elem || elem.nodeType !== 1) return false;
+        const tag = elem.tagName;
+        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'CODE' || tag === 'PRE' || tag === 'TEXTAREA' || tag === 'INPUT') {
+            return true;
+        }
+        return isProtectedContainer(elem);
+    }
+
+    function translateText(text) {
+        if (!text || typeof text !== 'string') return text;
+        const trimmed = text.trim();
+        if (!trimmed || !hasLatinRe.test(trimmed)) return text;
+
+        // 1. 精确全匹配（最高优先级，O(1) 字典查表）
+        if (Object.prototype.hasOwnProperty.call(dict, trimmed)) {
+            return replaceTrimmed(text, trimmed, dict[trimmed]);
+        }
+
+        // 2. 空白字符规范化匹配（应对 HTML/CSS 换行导致的多行文本）
+        const normalized = trimmed.replace(whitespaceRe, ' ');
+        if (Object.prototype.hasOwnProperty.call(dict, normalized)) {
+            return replaceTrimmed(text, trimmed, dict[normalized]);
+        }
+
+        // 3. 大小写自适应匹配（应对 CSS text-transform: uppercase 如 LAYOUT CONTROLS, CONVERSATION）
+        const lower = normalized.toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(lowerDict, lower)) {
+            return replaceTrimmed(text, trimmed, lowerDict[lower]);
+        }
+
+        // 4. 技能库与扩展描述前缀智能匹配（解决 SKILL.md 动态长句与末尾换行/截断匹配）
+        const clean = trimmed.replace(/^["'`]+|["'`]+$/g, '');
+        for (let i = 0; i < skillPrefixes.length; i++) {
+            const sp = skillPrefixes[i];
+            if (trimmed.startsWith(sp.prefix) || clean.startsWith(sp.prefix)) {
+                return replaceTrimmed(text, trimmed, sp.chinese);
+            }
+        }
+
+        // 5. 动态正则模式匹配（时间戳、徽标数字、Plugin: xxx、Send feedback as 等）
+        for (let i = 0; i < patterns.length; i++) {
+            if (patterns[i].re.test(trimmed)) {
+                return replaceTrimmed(text, trimmed, trimmed.replace(patterns[i].re, patterns[i].rep));
+            }
+            if (patterns[i].re.test(normalized)) {
+                return replaceTrimmed(text, trimmed, normalized.replace(patterns[i].re, patterns[i].rep));
+            }
+        }
+
+        // 6. 受控动态模板长句处理
+        // (A) 针对带倒计时的额度刷新提示
+        if (trimmed.includes('it will fully refresh in ')) {
+            let res = text.replace(
+                /You have used some of your weekly limit, it will fully refresh in (\d+)\s*days?,?\s*(\d+)\s*hours?\.?/gi,
+                '您已使用部分本周配额，将在 $1 天 $2 小时后完全刷新重置。'
+            );
+            res = res.replace(
+                /You have used some of your 5-hour limit, it will fully refresh in (\d+)\s*hours?,?\s*(\d+)\s*minutes?\.?/gi,
+                '您已使用部分 5 小时配额，将在 $1 小时 $2 分钟后完全刷新重置。'
+            );
+            res = res.replace(/it will fully refresh in /gi, '重置刷新倒计时：');
+            return res;
+        }
+
+        // (B) 针对 "Learn more about ..." 动态信息提示
+        if (/^Learn more about/i.test(trimmed)) {
+            const after = trimmed.slice(16).trim();
+            if (!after) {
+                return replaceTrimmed(text, trimmed, '了解更多关于');
+            }
+            const transTerm =
+                (Object.prototype.hasOwnProperty.call(dict, after) ? dict[after] : null) ||
+                (Object.prototype.hasOwnProperty.call(lowerDict, after.toLowerCase()) ? lowerDict[after.toLowerCase()] : null) ||
+                after;
+            return replaceTrimmed(text, trimmed, '了解更多关于 ' + transTerm);
+        }
+
+        // (C) 针对包含独立链接拆分的 "Also includes ... when working in ..." 句子
+        if (trimmed.includes('Also includes') || trimmed.includes('when working')) {
+            let res = text.replace(/Also includes/gi, '亦包含');
+            res = res.replace(/when working in these conversations\.?/gi, '（在此类独立会话中生效）。');
+            res = res.replace(/when working in this project\.?/gi, '（在当前项目中生效）。');
+            res = res.replace(/when working in these conversations/gi, '（在此类独立会话中生效）');
+            res = res.replace(/when working in this project/gi, '（在当前项目中生效）');
+            res = res.replace(/when working/gi, '生效于');
+            return res;
+        }
+
+        return text;
+    }
+
+    function translateElementAttributes(node) {
+        if (node.placeholder && hasLatinRe.test(node.placeholder)) {
+            const t = translateText(node.placeholder);
+            if (t !== node.placeholder) node.placeholder = t;
+        }
+        if (node.title && hasLatinRe.test(node.title)) {
+            const t = translateText(node.title);
+            if (t !== node.title) node.title = t;
+        }
+        const aria = typeof node.getAttribute === 'function' ? node.getAttribute('aria-label') : null;
+        if (aria && hasLatinRe.test(aria)) {
+            const t = translateText(aria);
+            if (t !== aria && typeof node.setAttribute === 'function') node.setAttribute('aria-label', t);
+        }
+        if (node.tagName === 'INPUT' && (node.type === 'button' || node.type === 'submit')) {
+            if (node.value && hasLatinRe.test(node.value)) {
+                const t = translateText(node.value);
+                if (t !== node.value) node.value = t;
+            }
+        }
+    }
+
+    function translateNode(node) {
+        if (!node) return;
+
+        // 文本节点
+        if (node.nodeType === 3) {
+            const val = node.nodeValue;
+            if (!val || translatedNodeValues.get(node) === val) return;
+            if (hasLatinRe.test(val)) {
+                if (node.parentElement && shouldSkipElement(node.parentElement)) {
+                    return;
+                }
+                const trans = translateText(val);
+                if (trans !== val) {
+                    isTranslating = true;
+                    try {
+                        node.nodeValue = trans;
+                        translatedNodeValues.set(node, trans);
+                    } finally {
+                        isTranslating = false;
+                    }
+                }
+            }
+            return;
+        }
+
+        // 元素节点
+        if (node.nodeType === 1) {
+            const tag = node.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA') {
+                // 仅翻译非聊天/代码区表单控件的占位符/提示等元数据属性，绝不触碰用户输入内容，且不遍历子节点
+                if (!isProtectedContainer(node)) {
+                    translateElementAttributes(node);
+                }
+                return;
+            }
+
+            if (shouldSkipElement(node)) return;
+
+            translateElementAttributes(node);
+
+            const children = node.childNodes;
+            if (children) {
+                for (let i = 0; i < children.length; i++) {
+                    translateNode(children[i]);
+                }
+            }
+        }
+    }
+
+    // 核心变动监听器（带 isTranslating 互斥锁与 characterData 保护）
+    const observer = new MutationObserver((mutations) => {
+        if (isTranslating) return;
+        for (let i = 0; i < mutations.length; i++) {
+            const m = mutations[i];
+            if (m.type === 'childList') {
+                for (let j = 0; j < m.addedNodes.length; j++) {
+                    translateNode(m.addedNodes[j]);
+                }
+            } else if (m.type === 'characterData') {
+                const target = m.target;
+                const val = target.nodeValue;
+                if (val && translatedNodeValues.get(target) !== val && hasLatinRe.test(val)) {
+                    if (target.parentElement && shouldSkipElement(target.parentElement)) {
+                        continue;
+                    }
+                    const trans = translateText(val);
+                    if (trans !== val) {
+                        isTranslating = true;
+                        try {
+                            target.nodeValue = trans;
+                            translatedNodeValues.set(target, trans);
+                        } finally {
+                            isTranslating = false;
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    // ========================================================
+    // 左侧栏底部双行额度进度条 (Antigravity-CN Quota Widget)
+    // ========================================================
+    const SHOW_QUOTA_WIDGET_DEFAULT = /*__SHOW_QUOTA_WIDGET__*/false;
+
+    function isQuotaWidgetEnabled() {
+        try {
+            if (typeof require === 'function') {
+                const fsMod = require('fs');
+                const pathMod = require('path');
+                const osMod = require('os');
+                const home = (typeof process !== 'undefined' && process.env && (process.env.USERPROFILE || process.env.HOME)) || osMod.homedir();
+                const cfgPath = pathMod.join(home, '.gemini', 'config', 'plugins', 'Antigravity-CN', '.data', 'config.json');
+                if (fsMod.existsSync(cfgPath)) {
+                    const cfg = JSON.parse(fsMod.readFileSync(cfgPath, 'utf8'));
+                    if (typeof cfg.showQuotaWidget === 'boolean') return cfg.showQuotaWidget;
+                }
+            }
+        } catch {}
+        return SHOW_QUOTA_WIDGET_DEFAULT;
+    }
+
+    function formatResetCountdown(resetTimeIso) {
+        if (!resetTimeIso) return '--';
+        const target = new Date(resetTimeIso).getTime();
+        if (Number.isNaN(target)) return '--';
+        const diffMs = target - Date.now();
+        if (diffMs <= 0) return '已刷新';
+        const totalMins = Math.floor(diffMs / 60000);
+        const days = Math.floor(totalMins / (60 * 24));
+        const hours = Math.floor((totalMins % (60 * 24)) / 60);
+        const mins = totalMins % 60;
+        if (days > 0) return days + '天' + hours + '时';
+        if (hours > 0) return hours + '时' + mins + '分';
+        return mins + '分';
+    }
+
+    function parseQuotaData(payload) {
+        const models = payload && payload.userStatus && payload.userStatus.cascadeModelConfigData && payload.userStatus.cascadeModelConfigData.clientModelConfigs;
+        if (!Array.isArray(models) || models.length === 0) return null;
+
+        function summarize(re) {
+            let minFrac = null;
+            let earliestReset = null;
+            for (let i = 0; i < models.length; i++) {
+                const m = models[i];
+                if (!m || !m.label || !re.test(m.label)) continue;
+                const q = m.quotaInfo;
+                if (!q || typeof q.remainingFraction !== 'number') continue;
+                if (minFrac === null || q.remainingFraction < minFrac) {
+                    minFrac = q.remainingFraction;
+                    earliestReset = q.resetTime || null;
+                }
+            }
+            if (minFrac === null) return null;
+            const pct = Math.max(0, Math.min(100, Math.round(minFrac * 100)));
+            return { pct: pct, reset: formatResetCountdown(earliestReset) };
+        }
+
+        return {
+            gemini: summarize(/gemini|orchestrator/i),
+            claude: summarize(/claude/i),
+        };
+    }
+
+    function getBarColor(pct) {
+        if (pct > 40) return '#10b981';
+        if (pct >= 15) return '#f59e0b';
+        return '#ef4444';
+    }
+
+    function initQuotaWidget() {
+        if (typeof window === 'undefined' || typeof fetch !== 'function' || !document.querySelector) return;
+
+        let lastData = null;
+        let isFetching = false;
+
+        function removeWidget() {
+            const existing = document.getElementById('agy-cn-quota-widget');
+            if (existing && existing.parentElement) existing.parentElement.removeChild(existing);
+        }
+
+        function ensureWidget() {
+            if (!isQuotaWidgetEnabled()) {
+                removeWidget();
+                return null;
+            }
+            const settingsBtn = document.querySelector('[data-testid="settings-button"]');
+            if (!settingsBtn || !settingsBtn.parentElement) return null;
+
+            const parentWidth = settingsBtn.parentElement.getBoundingClientRect ? settingsBtn.parentElement.getBoundingClientRect().width : 200;
+            let widget = document.getElementById('agy-cn-quota-widget');
+            if (parentWidth > 0 && parentWidth < 100) {
+                if (widget) widget.style.display = 'none';
+                return null;
+            }
+
+            if (!widget) {
+                widget = document.createElement('div');
+                widget.id = 'agy-cn-quota-widget';
+                widget.setAttribute('data-agy-cn-widget', 'true');
+                widget.style.cssText = 'margin: 4px 8px 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(148,163,184,0.2); background: rgba(148,163,184,0.06); font-size: 11px; line-height: 1.4; user-select: none;';
+                settingsBtn.parentElement.insertBefore(widget, settingsBtn);
+            }
+            widget.style.display = 'block';
+            return widget;
+        }
+
+        function renderQuota(data) {
+            const widget = ensureWidget();
+            if (!widget) return;
+
+            const rows = [
+                { key: 'Gemini', info: data && data.gemini },
+                { key: 'Claude', info: data && data.claude },
+            ];
+
+            widget.innerHTML = '';
+
+            const header = document.createElement('div');
+            header.style.cssText = 'display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; opacity:0.75; font-size:10px;';
+            const title = document.createElement('span');
+            title.textContent = '模型剩余额度';
+            const refreshBtn = document.createElement('button');
+            refreshBtn.type = 'button';
+            refreshBtn.textContent = isFetching ? '刷新中' : '↻';
+            refreshBtn.title = '立即刷新额度';
+            refreshBtn.style.cssText = 'background:transparent; border:none; color:inherit; cursor:pointer; padding:0 2px; font-size:11px; opacity:0.85;';
+            refreshBtn.onclick = function(e) {
+                e.stopPropagation();
+                fetchAndRender();
+            };
+            header.appendChild(title);
+            header.appendChild(refreshBtn);
+            widget.appendChild(header);
+
+            for (let i = 0; i < rows.length; i++) {
+                const r = rows[i];
+                const pct = r.info ? r.info.pct : 0;
+                const reset = r.info ? r.info.reset : '--';
+
+                const rowEl = document.createElement('div');
+                rowEl.style.cssText = i === 0 ? 'margin-bottom:6px;' : '';
+
+                const labelLine = document.createElement('div');
+                labelLine.style.cssText = 'display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;';
+                const nameSpan = document.createElement('span');
+                nameSpan.style.cssText = 'font-weight:600;';
+                nameSpan.textContent = r.key;
+                const valSpan = document.createElement('span');
+                valSpan.style.cssText = 'opacity:0.8; font-variant-numeric:tabular-nums;';
+                valSpan.textContent = r.info ? (pct + '% · ' + reset) : '加载中';
+                labelLine.appendChild(nameSpan);
+                labelLine.appendChild(valSpan);
+
+                const track = document.createElement('div');
+                track.style.cssText = 'height:4px; border-radius:999px; background:rgba(148,163,184,0.22); overflow:hidden;';
+                const fill = document.createElement('div');
+                fill.style.cssText = 'height:100%; border-radius:999px; transition:width 0.3s ease; width:' + pct + '%; background:' + getBarColor(pct) + ';';
+                track.appendChild(fill);
+
+                rowEl.appendChild(labelLine);
+                rowEl.appendChild(track);
+                widget.appendChild(rowEl);
+            }
+        }
+
+        async function fetchAndRender() {
+            if (!isQuotaWidgetEnabled()) {
+                removeWidget();
+                return;
+            }
+            if (isFetching) return;
+            isFetching = true;
+            try {
+                const csrf = (window.__APP_CONFIG__ && window.__APP_CONFIG__.csrfToken) ||
+                    (typeof localStorage !== 'undefined' && localStorage.getItem('agy_session_csrf_token')) || '';
+                const res = await fetch('/exa.language_server_pb.LanguageServerService/GetUserStatus', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-codeium-csrf-token': csrf,
+                    },
+                    body: '{}',
+                });
+                if (res.ok) {
+                    const json = await res.json();
+                    const parsed = parseQuotaData(json);
+                    if (parsed) lastData = parsed;
+                }
+            } catch {} finally {
+                isFetching = false;
+                renderQuota(lastData);
+            }
+        }
+
+        setInterval(() => {
+            try {
+                if (isQuotaWidgetEnabled()) {
+                    if (!document.getElementById('agy-cn-quota-widget') && document.querySelector('[data-testid="settings-button"]')) {
+                        renderQuota(lastData);
+                        if (!lastData) fetchAndRender();
+                    }
+                } else {
+                    removeWidget();
+                }
+            } catch {}
+        }, 1500);
+
+        setInterval(() => {
+            try {
+                if (isQuotaWidgetEnabled()) fetchAndRender();
+            } catch {}
+        }, 60000);
+
+        setTimeout(() => {
+            try {
+                if (isQuotaWidgetEnabled()) {
+                    renderQuota(lastData);
+                    fetchAndRender();
+                }
+            } catch {}
+        }, 1200);
+    }
+
+    // 极速初始化：在文档最早可观测阶段立即挂载，彻底消除闪烁
+    function init() {
+        const root = document.documentElement || document.body || document;
+        if (root) {
+            observer.observe(root, { childList: true, subtree: true, characterData: true });
+            translateNode(root);
+        }
+        try { initQuotaWidget(); } catch {}
+    }
+
+    if (document.readyState === 'loading') {
+        init();
+        document.addEventListener('DOMContentLoaded', () => {
+            translateNode(document.body || document.documentElement);
+        });
+    } else {
+        init();
+    }
+})();
+// --- End Injection ---

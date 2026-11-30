@@ -1,0 +1,235 @@
+import fs from 'fs';
+import path from 'path';
+import { execFileSync, spawn } from 'child_process';
+import * as asar from '@electron/asar';
+import { resolvePaths, readAppVersion } from '../core/paths.mjs';
+import { INJECTION_START } from '../core/inject.mjs';
+
+export { resolvePaths };
+
+export function readConfig(dataDir) {
+  const { configFile } = resolvePaths(dataDir);
+  try {
+    if (fs.existsSync(configFile)) {
+      return { autoCheckAndApply: false, showQuotaWidget: false, ...JSON.parse(fs.readFileSync(configFile, 'utf8')) };
+    }
+  } catch {}
+  return { autoCheckAndApply: false, showQuotaWidget: false };
+}
+
+export function writeConfig(dataDir, partial) {
+  const { configFile } = resolvePaths(dataDir);
+  const next = { ...readConfig(dataDir), ...partial };
+  fs.writeFileSync(configFile, JSON.stringify(next, null, 2), 'utf8');
+  return next;
+}
+
+export function readState(dataDir) {
+  const { stateFile } = resolvePaths(dataDir);
+  try {
+    if (fs.existsSync(stateFile)) {
+      return JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    }
+  } catch {}
+  return { lastAutoSync: null };
+}
+
+export function writeState(dataDir, partial) {
+  const { stateFile } = resolvePaths(dataDir);
+  const next = { ...readState(dataDir), ...partial };
+  fs.writeFileSync(stateFile, JSON.stringify(next, null, 2), 'utf8');
+  return next;
+}
+
+function checkAsarInjected(asarFile) {
+  try {
+    if (!fs.existsSync(asarFile)) return false;
+    asar.uncacheAll();
+    const preload = asar.extractFile(asarFile, 'dist/preload.js').toString('utf8');
+    return preload.includes(INJECTION_START);
+  } catch {
+    try {
+      return fs.readFileSync(asarFile).includes(Buffer.from(INJECTION_START));
+    } catch {
+      return false;
+    }
+  }
+}
+
+export function getStatus(dataDirArg) {
+  const paths = resolvePaths(dataDirArg);
+  const cfg = readConfig(paths.dataDir);
+  const state = readState(paths.dataDir);
+
+  const appVersion = readAppVersion(paths, asar);
+
+  const stampedVersion = state.stampedVersion || null;
+  const isInjected = checkAsarInjected(paths.asarFile);
+  const hasBackup = fs.existsSync(paths.backupFile);
+  const scriptsExist = fs.existsSync(paths.coreDir + '/inject.mjs');
+  const needsReinject = !isInjected;
+
+  let untranslatedReport = null;
+  try {
+    if (fs.existsSync(paths.reportFile)) {
+      untranslatedReport = JSON.parse(fs.readFileSync(paths.reportFile, 'utf8'));
+    }
+  } catch {}
+
+  return {
+    appVersion,
+    stampedVersion,
+    isInjected,
+    hasBackup,
+    needsReinject,
+    autoCheckAndApply: Boolean(cfg.autoCheckAndApply),
+    showQuotaWidget: Boolean(cfg.showQuotaWidget),
+    lastAutoSync: state.lastAutoSync || null,
+    untranslatedReport,
+    scriptsDir: paths.coreDir,
+    scriptsExist,
+  };
+}
+
+export function runScript(scriptName, dataDirArg) {
+  const paths = resolvePaths(dataDirArg);
+  const scriptPath = `${paths.coreDir}/${scriptName}`;
+  if (!fs.existsSync(scriptPath)) {
+    return { ok: false, output: `脚本不存在: ${scriptPath}` };
+  }
+  try {
+    const stdout = execFileSync(process.execPath, [scriptPath], {
+      cwd: paths.pluginRoot,
+      env: { ...process.env, ANTIGRAVITY_I18N_DATA_DIR: paths.dataDir },
+      encoding: 'utf8',
+      timeout: 120000,
+      maxBuffer: 10 * 1024 * 1024,
+    });
+    return { ok: true, output: stdout.trim() };
+  } catch (err) {
+    const out = [err.stdout, err.stderr, err.message].filter(Boolean).join('\n');
+    return { ok: false, output: out.trim() };
+  }
+}
+
+export function autoSyncIfNeeded({ dataDirArg, force = false } = {}) {
+  const paths = resolvePaths(dataDirArg);
+  const statusBefore = getStatus(paths.dataDir);
+  if (!statusBefore.scriptsExist) {
+    return { changed: false, status: statusBefore, log: '未找到核心汉化引擎，跳过自动检查。' };
+  }
+  if (!force && !statusBefore.autoCheckAndApply) {
+    return { changed: false, status: statusBefore, log: '自动同步未开启。' };
+  }
+
+  if (!statusBefore.needsReinject) {
+    const syncRecord = {
+      timestamp: new Date().toISOString(),
+      action: 'up_to_date',
+      message: `v${statusBefore.appVersion || '未知'} 已汉化且为最新，无需重新注入`,
+      untranslatedCount: statusBefore.untranslatedReport?.untranslatedCount ?? 0,
+    };
+    writeState(paths.dataDir, { lastAutoSync: syncRecord });
+    return {
+      changed: false,
+      status: getStatus(paths.dataDir),
+      log: syncRecord.message,
+    };
+  }
+
+  const injectRes = runScript('inject.mjs', paths.dataDir);
+  if (!injectRes.ok) {
+    const syncRecord = {
+      timestamp: new Date().toISOString(),
+      action: 'error',
+      message: `自动注入失败: ${injectRes.output.slice(0, 120)}`,
+    };
+    writeState(paths.dataDir, { lastAutoSync: syncRecord });
+    return {
+      changed: false,
+      status: getStatus(paths.dataDir),
+      log: injectRes.output,
+      isError: true,
+    };
+  }
+
+  const scanRes = runScript('scan.mjs', paths.dataDir);
+  const statusAfter = getStatus(paths.dataDir);
+  const untranslatedCount = statusAfter.untranslatedReport?.untranslatedCount ?? 0;
+
+  const syncRecord = {
+    timestamp: new Date().toISOString(),
+    action: 'reinjected',
+    message: `检测到新版本或未汉化状态，已自动覆盖应用汉化（新增未翻译 ${untranslatedCount} 项），请重启 Antigravity 生效`,
+    untranslatedCount,
+  };
+  writeState(paths.dataDir, { lastAutoSync: syncRecord });
+
+  const combinedLog = [
+    '=== [Auto-Sync] 检测到版本更新或汉化失效，已自动覆盖应用 ===',
+    injectRes.output,
+    '\n=== [Auto-Sync] 增量词条扫描结果 ===',
+    scanRes.output,
+  ].join('\n');
+
+  return {
+    changed: true,
+    restartRequired: true,
+    status: getStatus(paths.dataDir),
+    log: combinedLog,
+  };
+}
+
+export function scheduleRestart(dataDirArg) {
+  const paths = resolvePaths(dataDirArg);
+  let exePath = '';
+  if (process.platform === 'win32') {
+    exePath = path.join(paths.appDir, 'Antigravity.exe');
+  } else if (process.platform === 'darwin') {
+    exePath = '/Applications/Antigravity.app';
+  } else {
+    exePath = path.join(paths.appDir, 'antigravity');
+  }
+
+  if (!fs.existsSync(exePath)) {
+    return { ok: false, output: `未找到客户端可执行文件: ${exePath}` };
+  }
+
+  const restartScript = `
+    const { execSync, spawn } = require('child_process');
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    (async () => {
+      await sleep(1200);
+      if (process.platform === 'win32') {
+        try { execSync('taskkill /IM Antigravity.exe', { stdio: 'ignore', windowsHide: true }); } catch {}
+        await sleep(1500);
+        try { execSync('taskkill /F /IM Antigravity.exe', { stdio: 'ignore', windowsHide: true }); } catch {}
+        await sleep(800);
+        const child = spawn(${JSON.stringify(exePath)}, [], { detached: true, stdio: 'ignore' });
+        child.unref();
+      } else if (process.platform === 'darwin') {
+        try { execSync("osascript -e 'quit app \\"Antigravity\\"'", { stdio: 'ignore' }); } catch {}
+        await sleep(2000);
+        const child = spawn('open', ['-a', 'Antigravity'], { detached: true, stdio: 'ignore' });
+        child.unref();
+      } else {
+        try { execSync('pkill -f antigravity', { stdio: 'ignore' }); } catch {}
+        await sleep(1500);
+        const child = spawn(${JSON.stringify(exePath)}, [], { detached: true, stdio: 'ignore' });
+        child.unref();
+      }
+    })();
+  `;
+
+  const helper = spawn(process.execPath, ['-e', restartScript], {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  helper.unref();
+
+  return {
+    ok: true,
+    output: '已安排独立后台重启任务，Antigravity 将在约 2 秒后自动退出并重新启动以加载最新汉化。',
+  };
+}

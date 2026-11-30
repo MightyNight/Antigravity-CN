@@ -1,0 +1,66 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { execFileSync } from 'child_process';
+import { fileURLToPath } from 'url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..');
+const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+const version = pkg.version || '2.1.0';
+const zipName = `Antigravity-CN-v${version}.zip`;
+
+const distDir = path.join(rootDir, 'dist');
+fs.mkdirSync(distDir, { recursive: true });
+const outZip = path.join(distDir, zipName);
+if (fs.existsSync(outZip)) fs.unlinkSync(outZip);
+
+const includeItems = [
+  'plugin.json',
+  'mcp_config.json',
+  'hooks.json',
+  'package.json',
+  'package-lock.json',
+  'LICENSE',
+  'README.md',
+  'install.ps1',
+  'install.sh',
+  '一键安装.bat',
+  'assets',
+  'app',
+  'core',
+  'hooks',
+  'scripts',
+  'server',
+  'skills',
+];
+
+const stageDir = path.join(os.tmpdir(), `antigravity-cn-release-${process.pid}-${Date.now()}`);
+const stageRoot = path.join(stageDir, 'Antigravity-CN');
+fs.mkdirSync(stageRoot, { recursive: true });
+
+try {
+  for (const item of includeItems) {
+    const src = path.join(rootDir, item);
+    if (!fs.existsSync(src)) continue;
+    const dst = path.join(stageRoot, item);
+    fs.cpSync(src, dst, { recursive: true });
+  }
+
+  if (process.platform === 'win32') {
+    const psScript = `
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::CreateFromDirectory('${stageRoot.replace(/'/g, "''")}', '${outZip.replace(/'/g, "''")}', [System.IO.Compression.CompressionLevel]::Optimal, $true, [System.Text.Encoding]::UTF8)
+`;
+    const psFile = path.join(stageDir, 'zip.ps1');
+    fs.writeFileSync(psFile, psScript, 'utf8');
+    execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', psFile], { stdio: 'inherit' });
+  } else {
+    execFileSync('zip', ['-r', '-q', outZip, 'Antigravity-CN'], { cwd: stageDir, stdio: 'inherit' });
+  }
+
+  const sizeKB = (fs.statSync(outZip).size / 1024).toFixed(1);
+  console.log(`Release archive created -> ${outZip} (${sizeKB} KB)`);
+} finally {
+  fs.rmSync(stageDir, { recursive: true, force: true });
+}

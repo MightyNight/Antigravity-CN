@@ -1,0 +1,297 @@
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import {
+  registerAppTool,
+  registerAppResource,
+  RESOURCE_MIME_TYPE,
+} from '@modelcontextprotocol/ext-apps/server';
+import { z } from 'zod';
+import {
+  resolvePaths,
+  getStatus,
+  writeConfig,
+  runScript,
+  autoSyncIfNeeded,
+  scheduleRestart,
+} from './i18n-core.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..');
+
+function parseDataDirArg() {
+  const arg = process.argv.find((a) => a.startsWith('--data_dir='));
+  return arg ? arg.slice('--data_dir='.length) : undefined;
+}
+
+const dataDirArg = parseDataDirArg();
+const APP_URI = 'ui://antigravity-cn/panel.html';
+const panelHtmlPath = path.join(rootDir, 'app', 'dist', 'panel.html');
+
+const server = new McpServer({
+  name: 'Antigravity-CN',
+  version: '2.1.0',
+});
+
+registerAppResource(
+  server,
+  'Antigravity-CN Control Panel',
+  APP_URI,
+  { mimeType: RESOURCE_MIME_TYPE },
+  async () => {
+    const html = fs.readFileSync(panelHtmlPath, 'utf8');
+    return {
+      contents: [
+        {
+          uri: APP_URI,
+          mimeType: RESOURCE_MIME_TYPE,
+          text: html,
+        },
+      ],
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'open_i18n_panel',
+  {
+    title: 'Antigravity-CN',
+    description: '打开 Antigravity-CN 控制中心，查看汉化状态、开启自动更新覆盖与左侧栏额度进度条、应用汉化或扫描新版本未翻译词条。',
+    inputSchema: {},
+    _meta: {
+      ui: { resourceUri: APP_URI },
+      'com.google.antigravity/ui': {
+        entrypoints: [
+          { type: 'global', title: 'Antigravity-CN' },
+        ],
+      },
+    },
+  },
+  async () => {
+    const syncRes = autoSyncIfNeeded({ dataDirArg, force: false });
+    const status = syncRes.status;
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `Antigravity (${status.appVersion || 'unknown'}) 汉化状态: ${status.isInjected ? '已汉化' : '未汉化'}，自动更新覆盖: ${status.autoCheckAndApply ? '已开启' : '未开启'}`,
+        },
+      ],
+      structuredContent: {
+        status,
+        restartRequired: Boolean(syncRes.restartRequired),
+        log: syncRes.changed ? syncRes.log : '面板已加载，当前状态已刷新。',
+      },
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'get_status',
+  {
+    title: '获取汉化状态',
+    description: '读取当前 Antigravity 版本、汉化注入状态、自动同步配置与最近扫描结果。',
+    inputSchema: {},
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async () => {
+    const status = getStatus(dataDirArg);
+    return {
+      content: [{ type: 'text', text: JSON.stringify(status) }],
+      structuredContent: { status },
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'set_config',
+  {
+    title: '保存插件配置',
+    description: '设置自动更新覆盖与左侧栏底部额度显示开关。',
+    inputSchema: {
+      autoCheckAndApply: z.boolean().optional(),
+      showQuotaWidget: z.boolean().optional(),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async ({ autoCheckAndApply, showQuotaWidget }) => {
+    const { dataDir } = resolvePaths(dataDirArg);
+    const patch = {};
+    if (typeof autoCheckAndApply === 'boolean') patch.autoCheckAndApply = autoCheckAndApply;
+    if (typeof showQuotaWidget === 'boolean') patch.showQuotaWidget = showQuotaWidget;
+    writeConfig(dataDir, patch);
+
+    let status = getStatus(dataDirArg);
+    let restartRequired = false;
+    const logs = [];
+    if (typeof autoCheckAndApply === 'boolean') {
+      logs.push(`已${autoCheckAndApply ? '开启' : '关闭'}「自动检查更新并覆盖应用」。`);
+    }
+    if (typeof showQuotaWidget === 'boolean') {
+      logs.push(`已${showQuotaWidget ? '开启' : '关闭'}「左侧栏底部额度显示（双行进度条）」。`);
+      if (status.isInjected) {
+        const res = runScript('inject.mjs', dataDirArg);
+        status = getStatus(dataDirArg);
+        if (res.ok) {
+          restartRequired = true;
+          logs.push('已将最新开关配置同步写入 app.asar（若侧边栏未立即变化，点击重启即可生效）。');
+        }
+      }
+    }
+
+    return {
+      content: [{ type: 'text', text: JSON.stringify(patch) }],
+      structuredContent: {
+        status,
+        restartRequired,
+        log: logs.join('\n'),
+      },
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'apply_translation',
+  {
+    title: '应用汉化补丁',
+    description: '执行 inject_translation.js 将最新中文词库注入 app.asar。',
+    inputSchema: {},
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async () => {
+    const res = runScript('inject.mjs', dataDirArg);
+    const status = getStatus(dataDirArg);
+    return {
+      isError: !res.ok,
+      content: [{ type: 'text', text: res.output }],
+      structuredContent: {
+        status,
+        restartRequired: res.ok,
+        log: res.output,
+      },
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'scan_updates',
+  {
+    title: '扫描新增英文词条',
+    description: '执行 core/scan.mjs 检测当前版本是否存在尚未翻译的英文界面词条。',
+    inputSchema: {},
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async () => {
+    const res = runScript('scan.mjs', dataDirArg);
+    const status = getStatus(dataDirArg);
+    return {
+      isError: !res.ok,
+      content: [{ type: 'text', text: res.output }],
+      structuredContent: {
+        status,
+        log: res.output,
+      },
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'run_review',
+  {
+    title: '运行对抗性审查',
+    description: '执行 core/review.mjs 验证防假死、性能与还原无损测试。',
+    inputSchema: {},
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async () => {
+    const res = runScript('review.mjs', dataDirArg);
+    const status = getStatus(dataDirArg);
+    return {
+      isError: !res.ok,
+      content: [{ type: 'text', text: res.output }],
+      structuredContent: {
+        status,
+        log: res.output,
+      },
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'restore_english',
+  {
+    title: '还原官方英文版',
+    description: '执行 core/restore.mjs 恢复官方纯净英文 app.asar。',
+    inputSchema: {},
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async () => {
+    const res = runScript('restore.mjs', dataDirArg);
+    const status = getStatus(dataDirArg);
+    return {
+      isError: !res.ok,
+      content: [{ type: 'text', text: res.output }],
+      structuredContent: {
+        status,
+        restartRequired: res.ok,
+        log: res.output,
+      },
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'auto_sync_now',
+  {
+    title: '立即执行自动检查与覆盖',
+    description: '检查版本是否变化或汉化失效，并在需要时自动重注词库及扫描新增英文。',
+    inputSchema: {},
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async () => {
+    const syncRes = autoSyncIfNeeded({ dataDirArg, force: true });
+    return {
+      isError: Boolean(syncRes.isError),
+      content: [{ type: 'text', text: syncRes.log }],
+      structuredContent: {
+        status: syncRes.status,
+        restartRequired: Boolean(syncRes.restartRequired),
+        log: syncRes.log,
+      },
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'restart_app',
+  {
+    title: '重启 Antigravity',
+    description: '通过独立后台进程安全退出并重启 Antigravity 客户端以加载最新汉化补丁。',
+    inputSchema: {},
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async () => {
+    const res = scheduleRestart(dataDirArg);
+    return {
+      isError: !res.ok,
+      content: [{ type: 'text', text: res.output }],
+      structuredContent: {
+        log: res.output,
+      },
+    };
+  }
+);
+
+const transport = new StdioServerTransport();
+await server.connect(transport);

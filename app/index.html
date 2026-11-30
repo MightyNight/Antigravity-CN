@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Antigravity-CN 控制中心</title>
+<style>
+  :root {
+    --bg-1: var(--color-background-primary, #0f172a);
+    --bg-2: var(--color-background-secondary, #1e293b);
+    --bg-3: var(--color-background-tertiary, #334155);
+    --fg-1: var(--color-text-primary, #f8fafc);
+    --fg-2: var(--color-text-secondary, #94a3b8);
+    --border: var(--color-border-primary, rgba(148, 163, 184, 0.22));
+    --accent: #38bdf8;
+    --success: #10b981;
+    --warning: #f59e0b;
+    --danger: #ef4444;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg-1);
+    color: var(--fg-1);
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
+    padding: 24px;
+    line-height: 1.5;
+    max-width: 860px;
+    margin: 0 auto;
+  }
+
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+  }
+
+  .title-wrap h1 {
+    font-size: 20px;
+    font-weight: 700;
+    margin-bottom: 4px;
+  }
+
+  .meta-line {
+    font-size: 12px;
+    color: var(--fg-2);
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--bg-2);
+  }
+  .badge-success { color: #34d399; border-color: rgba(16, 185, 129, 0.4); background: rgba(16, 185, 129, 0.12); }
+  .badge-warning { color: #fbbf24; border-color: rgba(245, 158, 11, 0.4); background: rgba(245, 158, 11, 0.12); }
+  .badge-danger  { color: #f87171; border-color: rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.12); }
+
+  .banner {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    border-radius: 10px;
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.4);
+    color: #fbbf24;
+    font-size: 13px;
+    margin-bottom: 16px;
+  }
+
+  .card {
+    background: var(--bg-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 18px;
+    margin-bottom: 16px;
+  }
+
+  .card-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .card-title {
+    font-size: 14px;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+
+  .card-desc {
+    font-size: 12px;
+    color: var(--fg-2);
+  }
+
+  /* Toggle Switch */
+  .switch {
+    position: relative;
+    display: inline-block;
+    width: 44px;
+    height: 24px;
+    flex-shrink: 0;
+  }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider {
+    position: absolute;
+    cursor: pointer;
+    inset: 0;
+    background: var(--bg-3);
+    border-radius: 999px;
+    transition: 0.2s;
+  }
+  .slider::before {
+    position: absolute;
+    content: "";
+    height: 18px;
+    width: 18px;
+    left: 3px;
+    bottom: 3px;
+    background: #fff;
+    border-radius: 50%;
+    transition: 0.2s;
+  }
+  input:checked + .slider { background: var(--success); }
+  input:checked + .slider::before { transform: translateX(20px); }
+
+  .actions-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+
+  button.action-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-2);
+    color: var(--fg-1);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: 0.15s;
+  }
+  button.action-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    background: var(--bg-3);
+  }
+  button.action-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  button.btn-primary {
+    background: rgba(14, 165, 233, 0.2);
+    border-color: rgba(56, 189, 248, 0.5);
+    color: #38bdf8;
+  }
+  button.btn-warning {
+    background: rgba(245, 158, 11, 0.16);
+    border-color: rgba(245, 158, 11, 0.45);
+    color: #fbbf24;
+  }
+  button.btn-danger {
+    color: #f87171;
+    border-color: rgba(239, 68, 68, 0.35);
+  }
+  details.dev-details summary {
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fg-2);
+    user-select: none;
+  }
+  details.dev-details[open] summary {
+    margin-bottom: 12px;
+    color: var(--fg-1);
+  }
+
+  #busy-indicator {
+    display: none;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--accent);
+    margin-bottom: 12px;
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: pulse 1s infinite ease-in-out;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 0.3; }
+    50% { opacity: 1; }
+  }
+
+  ul.untranslated-list {
+    list-style: none;
+    margin-top: 10px;
+    max-height: 150px;
+    overflow-y: auto;
+    font-size: 12px;
+    color: var(--fg-2);
+  }
+  ul.untranslated-list li {
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.18);
+    margin-bottom: 6px;
+    word-break: break-word;
+  }
+  ul.untranslated-list li.empty-ok {
+    color: #34d399;
+    background: rgba(16, 185, 129, 0.1);
+  }
+
+  pre#log-output {
+    background: rgba(0, 0, 0, 0.32);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    color: var(--fg-1);
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 260px;
+    overflow-y: auto;
+  }
+  pre#log-output.error {
+    border-color: rgba(239, 68, 68, 0.5);
+    color: #fca5a5;
+  }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="title-wrap">
+      <h1>Antigravity-CN 控制中心</h1>
+      <div class="meta-line">
+        <span id="app-version">检测中...</span>
+        <span>·</span>
+        <span id="stamp-version">读取状态...</span>
+      </div>
+    </div>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <span id="status-badge" class="badge">检测中...</span>
+      <button id="btn-refresh" class="action-btn" style="padding:4px 10px; font-size:12px;">刷新</button>
+    </div>
+  </div>
+
+  <div id="restart-banner" class="banner">
+    <span>⚡ <strong>汉化补丁已写入 app.asar</strong>：需要重启一次 Antigravity 加载磁盘中的最新补丁方可生效。</span>
+    <button id="btn-banner-restart" class="action-btn btn-warning" style="padding:6px 12px; font-size:12px; white-space:nowrap;">🔄 立即重启生效</button>
+  </div>
+
+  <div class="card">
+    <div class="card-row">
+      <div>
+        <div class="card-title">自动检查更新并覆盖应用（Auto-Sync）</div>
+        <div class="card-desc">开启后，每次启动对话或检测到官方版本更新导致汉化失效时，自动重注最新词库并扫描新增英文词条（本地脚本执行，0 Token 消耗）。</div>
+        <div id="auto-sync-info" class="card-desc" style="margin-top:6px; color: var(--accent);">正在读取自动同步记录...</div>
+      </div>
+      <label class="switch" title="开启或关闭自动检查更新与覆盖应用">
+        <input type="checkbox" id="auto-toggle" />
+        <span class="slider"></span>
+      </label>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-row">
+      <div>
+        <div class="card-title">左侧栏底部额度显示（双行进度条）</div>
+        <div class="card-desc">开启后，在左侧栏底部「设置」按钮正上方实时展示 Gemini 与 Claude 剩余额度进度条及重置倒计时（本地接口拉取，0 Token 消耗）。</div>
+      </div>
+      <label class="switch" title="开启或关闭左侧栏底部额度进度条">
+        <input type="checkbox" id="quota-toggle" />
+        <span class="slider"></span>
+      </label>
+    </div>
+  </div>
+
+  <div id="busy-indicator">
+    <span class="dot"></span>
+    <span id="busy-label">正在执行...</span>
+  </div>
+
+  <div class="actions-grid">
+    <button id="btn-apply" class="action-btn btn-primary">🚀 一键应用汉化</button>
+    <button id="btn-restart" class="action-btn btn-warning">🔄 重启 Antigravity</button>
+    <button id="btn-scan" class="action-btn">🔍 扫描新增英文</button>
+    <button id="btn-restore" class="action-btn btn-danger">↩️ 还原官方英文</button>
+  </div>
+
+  <div class="card">
+    <div class="card-row">
+      <div>
+        <div class="card-title">增量词条检测结果</div>
+        <div id="report-summary" class="card-desc">暂无扫描数据</div>
+      </div>
+      <button id="btn-copy-prompt" class="action-btn" style="display:none; padding:6px 12px; font-size:12px;">📋 复制 AI 补全指令</button>
+    </div>
+    <ul id="untranslated-list" class="untranslated-list"></ul>
+  </div>
+
+  <div class="card">
+    <div class="card-title" style="margin-bottom:8px;">执行日志</div>
+    <pre id="log-output">准备就绪。点击上方按钮即可直接操作（所有按钮均为本地执行，0 Token 消耗）。</pre>
+  </div>
+
+  <details class="card dev-details">
+    <summary>高级 / 开发者工具（全部按钮均为本地执行，0 Token 消耗）</summary>
+    <div class="card-row">
+      <div class="card-desc">对抗性审查仅在修改词典或翻译引擎后用于验收（会执行一次还原与重注 SHA-256 往返测试），日常更新无需运行。</div>
+      <button id="btn-review" class="action-btn" style="white-space:nowrap;">🛡️ 运行对抗审查</button>
+    </div>
+  </details>
+
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

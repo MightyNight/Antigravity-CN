@@ -1,0 +1,314 @@
+import fs from 'fs';
+import vm from 'vm';
+import crypto from 'crypto';
+import { pathToFileURL } from 'url';
+import * as asar from '@electron/asar';
+import { resolvePaths } from './paths.mjs';
+import { INJECTION_START, INJECTION_END, injectTranslation } from './inject.mjs';
+import { restoreEnglish } from './restore.mjs';
+
+export async function runReview(dataDirArg) {
+  const paths = resolvePaths(dataDirArg);
+
+  console.log('========================================================');
+  console.log('         Antigravity 汉化全量对抗性审查 (Adversarial Review)');
+  console.log('========================================================\n');
+
+  asar.uncacheAll();
+  const preloadContent = asar.extractFile(paths.asarFile, 'dist/preload.js').toString('utf8');
+  if (!preloadContent.includes(INJECTION_START)) {
+    console.error('❌ 未在 app.asar 中找到汉化注入标记！');
+    process.exit(1);
+  }
+
+  const injectionCode = preloadContent.slice(
+    preloadContent.indexOf(INJECTION_START),
+    preloadContent.indexOf(INJECTION_END)
+  );
+
+  const sandbox = {
+    document: {
+      documentElement: { nodeType: 1, tagName: 'HTML', childNodes: [], getAttribute: () => null, setAttribute: () => {} },
+      body: { nodeType: 1, tagName: 'BODY', childNodes: [], getAttribute: () => null, setAttribute: () => {} },
+      readyState: 'complete',
+      addEventListener: () => {},
+    },
+    MutationObserver: class { observe() {} disconnect() {} },
+    console,
+    WeakSet,
+    WeakMap,
+  };
+
+  const wrappedCode = `
+let translateTextFunc, translateNodeFunc, shouldSkipElemFunc, parseQuotaDataFunc;
+${injectionCode.replace('(function() {', '(function() {\n  translateTextFunc = translateText;\n  translateNodeFunc = translateNode;\n  shouldSkipElemFunc = shouldSkipElement;\n  parseQuotaDataFunc = parseQuotaData;')}
+this.translateText = translateTextFunc;
+this.translateNode = translateNodeFunc;
+this.shouldSkipElement = shouldSkipElemFunc;
+this.parseQuotaData = parseQuotaDataFunc;
+`;
+
+  vm.createContext(sandbox);
+  vm.runInContext(wrappedCode, sandbox);
+
+  const translateText = sandbox.translateText;
+  const translateNode = sandbox.translateNode;
+  const shouldSkipElement = sandbox.shouldSkipElement;
+  const parseQuotaData = sandbox.parseQuotaData;
+
+  let totalTests = 0;
+  let passedTests = 0;
+
+  function assert(desc, condition) {
+    totalTests++;
+    if (condition) {
+      passedTests++;
+      console.log(`  ✓ PASS: ${desc}`);
+    } else {
+      console.error(`  ❌ FAIL: ${desc}`);
+    }
+  }
+
+  // 1. 自包含死循环炸弹测试
+  console.log('【对抗性审查 1】自包含死循环炸弹测试 (Loop Bomb)');
+  const loopBombs = [
+    'Language Server',
+    'Google Chrome',
+    'Model Context Protocol',
+    '语言服务端 (Language Server)',
+    'Google Chrome 浏览器',
+    'Configure external tools via Model Context Protocol.',
+    'Also includes Global Permissions when working in these conversations. Learn more.',
+    'Learn more about Turbo mode',
+  ];
+
+  for (const bomb of loopBombs) {
+    let current = bomb;
+    let iterations = 0;
+    while (iterations < 25) {
+      const next = translateText(current);
+      if (next === current) break;
+      current = next;
+      iterations++;
+    }
+    assert(`词条 "${bomb}" 在 1 轮内彻底收敛（实际迭代: ${iterations} 轮）`, iterations <= 1);
+  }
+
+  // 2. 万级节点高并发压力测试
+  console.log('\n【对抗性审查 2】万级节点高并发压力测试 (10,000 Nodes Stress Test)');
+  const samplePhrases = [
+    'Create Project', 'Settings', 'Turbo Mode', 'Conversations', 'Command Palette',
+    'Configure allowed terminal commands.', 'Show in File Explorer', 'Delete Project',
+    'General', 'Appearance', 'Models & Usage', 'Shortcuts', 'Documentation',
+    'const x = "Language Server";', 'function test() { return true; }',
+    'This is a long chat message explaining how to write a React component.',
+    '42', 'v2.1.0', 'http://localhost:8080', '中文内容不需要翻译', 'Already translated text',
+    'Learn more about Turbo mode', 'Subagents 4', 'Files Changed 12', 'just now', '5 hours ago',
+  ];
+  const nodes = [];
+  for (let i = 0; i < 10000; i++) nodes.push(samplePhrases[i % samplePhrases.length]);
+
+  const startTime = process.hrtime.bigint();
+  for (let i = 0; i < nodes.length; i++) translateText(nodes[i]);
+  const durationMs = Number(process.hrtime.bigint() - startTime) / 1e6;
+  console.log(`  -> 处理 10,000 个混合节点耗时: ${durationMs.toFixed(2)} ms`);
+  assert('10,000 节点总耗时低于 30ms', durationMs < 30);
+
+  // 3. 聊天正文、代码区与表单控件隔离测试
+  console.log('\n【对抗性审查 3】聊天正文、代码与表单属性隔离测试');
+  const mockPre = { nodeType: 1, tagName: 'PRE', className: '', isContentEditable: false };
+  const mockCode = { nodeType: 1, tagName: 'CODE', className: '', isContentEditable: false };
+  const mockChat = { nodeType: 1, tagName: 'DIV', className: 'chat-container prose', isContentEditable: false };
+  const mockEditor = { nodeType: 1, tagName: 'DIV', className: 'monaco-editor', isContentEditable: false };
+  const mockEditable = { nodeType: 1, tagName: 'DIV', className: '', isContentEditable: true };
+  const mockUiButton = { nodeType: 1, tagName: 'BUTTON', className: 'btn-primary', isContentEditable: false };
+  const mockUiSidebar = { nodeType: 1, tagName: 'DIV', className: 'sidebar-nav-item', isContentEditable: false };
+
+  assert('代码块 PRE 元素被跳过', shouldSkipElement(mockPre) === true);
+  assert('行内代码 CODE 元素被跳过', shouldSkipElement(mockCode) === true);
+  assert('聊天正文容器被跳过', shouldSkipElement(mockChat) === true);
+  assert('Monaco 编辑器被跳过', shouldSkipElement(mockEditor) === true);
+  assert('contenteditable 被跳过', shouldSkipElement(mockEditable) === true);
+  assert('原生按钮 BUTTON 允许翻译', shouldSkipElement(mockUiButton) === false);
+  assert('侧边栏 UI 导航项允许翻译', shouldSkipElement(mockUiSidebar) === false);
+
+  // Regression: <input placeholder> translates outside chat, skipped inside chat, user .value untouched
+  const uiInput = {
+    nodeType: 1, tagName: 'INPUT', type: 'text', className: 'search-box', isContentEditable: false,
+    placeholder: 'Search customizations...', value: 'Settings', closest: () => null, getAttribute: () => null,
+  };
+  translateNode(uiInput);
+  assert('普通 UI <input> 的 placeholder 被正常翻译且不改写用户输入 .value', uiInput.placeholder === '搜索自定义项...' && uiInput.value === 'Settings');
+
+  const chatInput = {
+    nodeType: 1, tagName: 'INPUT', type: 'text', className: '', isContentEditable: false,
+    placeholder: 'Search customizations...', value: 'Settings', closest: () => mockChat, getAttribute: () => null,
+  };
+  translateNode(chatInput);
+  assert('聊天容器内 <input> 的 placeholder 被完整跳过', chatInput.placeholder === 'Search customizations...' && chatInput.value === 'Settings');
+
+  // Regression: WeakMap React text-node re-render
+  const reactTextNode = { nodeType: 3, nodeValue: 'Settings', parentElement: mockUiButton };
+  translateNode(reactTextNode);
+  const firstVal = reactTextNode.nodeValue;
+  reactTextNode.nodeValue = 'Account';
+  translateNode(reactTextNode);
+  const secondVal = reactTextNode.nodeValue;
+  translateNode(reactTextNode);
+  assert('React 复用同一文本节点更新内容时能继续正确汉化 (WeakMap)', firstVal === '设置' && secondVal === '账户' && reactTextNode.nodeValue === '账户');
+
+  // Regression: Quota widget protection & parser
+  const mockWidget = {
+    nodeType: 1, tagName: 'DIV', className: '', isContentEditable: false,
+    closest: (sel) => (sel.includes('data-agy-cn-widget') ? {} : null),
+  };
+  assert('自身额度进度条组件 [data-agy-cn-widget] 被隔离跳过', shouldSkipElement(mockWidget) === true);
+
+  const futureIso = new Date(Date.now() + 2 * 3600000 + 15 * 60000).toISOString();
+  const parsedQuota = parseQuotaData({
+    userStatus: {
+      cascadeModelConfigData: {
+        clientModelConfigs: [
+          { label: 'Gemini 4 Neon (High)', quotaInfo: { remainingFraction: 0.646, resetTime: futureIso } },
+          { label: 'Claude Opus 5.5 (High)', quotaInfo: { remainingFraction: 1.0, resetTime: futureIso } },
+        ],
+      },
+    },
+  });
+  assert('双行额度解析器正确提取 Gemini 与 Claude 百分比', parsedQuota?.gemini?.pct === 65 && parsedQuota?.claude?.pct === 100 && parsedQuota?.gemini?.reset?.includes('时'));
+
+  // 4. 单向幂等性测试
+  console.log('\n【对抗性审查 4】字典单向幂等性测试 (Idempotence Test)');
+  const testKeys = [
+    'Copy Project Name', 'Project Settings', 'Show in File Explorer', 'Delete Project',
+    'Create Project', 'Command Palette', 'Conversations', 'Turbo Mode', 'MCP Tools',
+    'Full machine', 'Autonomous Mode', 'Strict Mode', 'Review Policy',
+  ];
+  let idempotencePassed = true;
+  for (const k of testKeys) {
+    const t1 = translateText(k);
+    const t2 = translateText(t1);
+    if (t1 !== t2) idempotencePassed = false;
+  }
+  assert('所有核心词条具备 100% 幂等性', idempotencePassed);
+
+  // 5. 全量词条与修复后正则回归测试
+  console.log('\n【对抗性审查 5】全量词条与动态正则回归测试');
+  const cases = [
+    { in: 'Feedback Type', out: '反馈类型' },
+    { in: 'Bug Report', out: '缺陷报告 (Bug Report)' },
+    { in: 'Send feedback as user@example.com', out: '以此身份发送反馈：user@example.com' },
+    { in: 'Describe the bug you encountered...', out: '请描述您遇到的 Bug 缺陷...' },
+    { in: 'Describe the crash you encountered...', out: '请描述您遇到的 crash 缺陷...' },
+    { in: 'LAYOUT CONTROLS', out: '界面布局与视图' },
+    { in: 'CONVERSATION', out: '会话控制' },
+    { in: 'Plugin: modern-web-guidance-plugin', out: '插件：modern-web-guidance-plugin' },
+    { in: 'Modified in 3 projects', out: '修改于 3 个项目' },
+    { in: 'You have used some of your weekly limit, it will fully refresh in 2 days, 4 hours.', out: '您已使用部分本周配额，将在 2 天 4 小时后完全刷新重置。' },
+    { in: 'Configure the browser subagent. It requires Google Chrome to be installed. The browser subagent can be invoked by typing /browser in the conversation input box.', out: '配置浏览器子智能体。此功能需要安装谷歌浏览器。可以在对话输入框中输入 /browser 来唤起浏览器子智能体。' },
+    { in: 'Configure the browser subagent. It requires Chromium to be installed. The browser subagent can be invoked by typing /browser in the conversation input box.', out: '配置浏览器子智能体。此功能需要安装 Chromium。可以在对话输入框中输入 /browser 来唤起浏览器子智能体。' },
+    { in: "Migrates the user's MCP servers, skills, slash commands, subagents, and instruction files from other coding agents.", out: '将用户来自其他编程智能体（Claude Code、Codex、Cursor、Gemini CLI）的 MCP 服务端、技能、斜杠指令、子智能体和指令文件迁移到一个新的 Antigravity 插件中。当用户希望从其他智能体或工具迁移设置或配置时使用。不要用于安装应用市场插件或从头编写新插件（请使用 plugin 技能）。' },
+    { in: 'Account', out: '账户' },
+    { in: 'Command \n Palette', out: '命令面板' },
+    { in: 'Also includes Global Permissions when working in these conversations. Learn more.', out: '在此类独立会话中操作时，基础规则亦包含全局权限。了解更多。' },
+    // v2.36.0 全量 7 张截图回归用例
+    { in: 'Interface Layout', out: '界面布局模式' },
+    { in: 'Knowledge Work', out: '知识办公模式' },
+    { in: 'Software Engineering', out: '软件工程模式' },
+    { in: 'Configure global allowed and denied resource permissions.', out: '配置全局允许与拒绝的资源权限。' },
+    { in: "Default and Auto need the terminal sandbox, which isn't available on this host.", out: 'Default and Auto 需要终端沙箱环境，当前主机暂不支持。' },
+    { in: 'Input Box', out: '输入框设置' },
+    { in: 'Voice mode', out: '语音模式' },
+    { in: 'The voice used in Voice mode. Powered by Gemini Live.', out: '语音模式使用的音色（由 Gemini Live 驱动）。' },
+    { in: 'Not set', out: '未设置' },
+    { in: 'System default', out: '系统默认' },
+    { in: "How loud Antigravity's voice is.", out: '调整 Antigravity 语音播报音量。' },
+    { in: 'Device name', out: '设备名称' },
+    { in: 'Scan the code to open this device in Remote Control, or', out: '扫描二维码在远程控制中打开此设备，或' },
+    { in: 'Conversation steps', out: '对话步骤详情' },
+    { in: 'Verbose', out: '详细模式' },
+    { in: 'Font size', out: '字号' },
+    { in: 'Code Preview', out: '代码预览' },
+    { in: 'Chat Layout', out: '对话布局' },
+    { in: 'Fill', out: '铺满' },
+    { in: 'Accessibility', out: '辅助功能' },
+    { in: 'Screen reader mode', out: '屏幕阅读器模式' },
+    { in: 'Search shortcuts...', out: '搜索快捷键...' },
+    { in: 'Reopen Closed Tab', out: '重新打开关闭的标签页' },
+    { in: 'Select Sidebar Item 3', out: '切换到侧边栏第 3 项' },
+    { in: 'Manage your notification preferences.', out: '管理您的通知偏好设置。' },
+    { in: 'Sound', out: '提示音效' },
+    { in: 'Set the volume of agent sounds.', out: '设置智能体提示音效的音量。' },
+    { in: 'Orchestrator Settings', out: '编排器模型设置' },
+    { in: 'Orchestrator Model', out: '规划编排模型 (Orchestrator)' },
+    { in: 'Executor Model', out: '执行模型 (Executor)' },
+    { in: 'Built-in Browser', out: '内置浏览器' },
+    { in: 'Open links in', out: '链接默认打开方式' },
+    { in: 'External Browser', out: '外部浏览器' },
+    { in: 'Download location', out: '下载位置' },
+    { in: 'Change...', out: '更改...' },
+    { in: 'Browsing history', out: '浏览历史记录' },
+    { in: 'Clear', out: '清除' },
+    { in: 'Browser Subagent', out: '浏览器子智能体' },
+    { in: 'Show All', out: '显示全部' },
+    { in: 'Show Less', out: '收起' },
+    { in: 'Give Feedback', out: '提供反馈' },
+    // 插件列表名称与描述回归用例
+    { in: 'Search, upload, download, and share files.', out: '搜索、上传、下载与共享云端文件。' },
+    { in: 'Build applications and shell workflows with the Gemini Interactions API, Live API, and Gemini API CLI, including text, image, video, and speech generation, managed agents...', out: '使用 Gemini Interactions API、Live API 与 Gemini API CLI 构建应用和命令行工作流，涵盖文本、图像、视频、语音生成、托管智能体与实时多模态流。' },
+    { in: 'Using the Google Antigravity Python SDK to build AI agents', out: '使用 Google Antigravity Python SDK 构建 AI 智能体。' },
+    { in: 'Keep your coding agent up to date with the latest web best practices.', out: '让您的编程智能体始终紧跟最新的现代 Web 开发最佳实践。' },
+    { in: 'Unlock the power of agent swarms.', out: '释放多智能体蜂群（Swarm）协同能力。' },
+  ];
+
+  let casesPassed = true;
+  for (const tc of cases) {
+    const actual = translateText(tc.in);
+    if (actual !== tc.out) {
+      casesPassed = false;
+      console.error(`  翻译不匹配: "${tc.in}" -> 期望 "${tc.out}"，实际 "${actual}"`);
+    }
+  }
+  assert('全量核心词条与修复后正则 100% 匹配', casesPassed);
+
+  // 6. 往返无损测试（与当前官方备份 app.asar.bak 校验 SHA256）
+  console.log('\n【对抗性审查 6】一键还原与重编译往返无损测试 (Round-trip Test)');
+  const origLog = console.log;
+  console.log = () => {};
+  try {
+    await restoreEnglish(dataDirArg);
+  } finally {
+    console.log = origLog;
+  }
+
+  const restoredHash = crypto.createHash('sha256').update(fs.readFileSync(paths.asarFile)).digest('hex');
+  const officialHash = crypto.createHash('sha256').update(fs.readFileSync(paths.backupFile)).digest('hex');
+  assert('restore.mjs 还原后与当前官方原版备份 SHA256 100% 一致', restoredHash === officialHash);
+
+  console.log = () => {};
+  try {
+    await injectTranslation(dataDirArg);
+  } finally {
+    console.log = origLog;
+  }
+
+  asar.uncacheAll();
+  const repackedPreload = asar.extractFile(paths.asarFile, 'dist/preload.js').toString('utf8');
+  assert('重新注入后汉化引擎正常加载且完整存在', repackedPreload.includes(INJECTION_START));
+
+  console.log('\n========================================================');
+  console.log(`✨ 对抗性审查全部完成：通过 ${passedTests}/${totalTests} 项测试！`);
+  console.log('========================================================\n');
+
+  if (passedTests !== totalTests) {
+    process.exit(1);
+  }
+  return { totalTests, passedTests };
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  runReview().catch((err) => {
+    console.error('❌ 对抗性审查异常:', err);
+    process.exit(1);
+  });
+}
