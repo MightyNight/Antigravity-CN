@@ -23,6 +23,8 @@ const includeItems = [
   'package-lock.json',
   'LICENSE',
   'README.md',
+  'README.en.md',
+  'CHANGELOG.md',
   'install.ps1',
   'install.sh',
   '一键安装.bat',

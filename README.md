@@ -1,11 +1,24 @@
 # Antigravity-CN
 
+**中文** | [English](README.en.md)
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/MightyNight/Antigravity-CN?color=10b981)](https://github.com/MightyNight/Antigravity-CN/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-slate.svg)](#安装方式)
 
 面向 **Google Antigravity** 桌面客户端的全量中文本地化、实时双行模型额度显示与自愈更新 MCP 插件。  
 纯本地执行、**0 Token 消耗**，一次安装即可在侧边栏图形界面完成全部管理。
+
+---
+
+## 💡 项目初衷
+
+Google Antigravity 功能强大，但全英文的 Settings（权限模式、编排器模型、快捷键、浏览器策略、工作区规则）对日常高效理解与精细调参存在一定门槛。最初只是想写个小脚本翻译设置页，但在实际使用中接连踩过**官方静默更新覆盖补丁、误替换通信字段导致对话假死、React 拆分节点与动态后缀漏翻**等坑。
+
+与市面上“一次性静态正则替换脚本”不同，**Antigravity-CN** 选择将这些教训全部工程化沉淀进客户端原生插件体系：
+- 严格隔离聊天正文、代码块与通信流，并自带 **25 项对抗性审查**与当前版本 **SHA-256 无损还原**；
+- 通过 **MCP App 图形面板 + `SessionStart` 钩子**，在官方升级后自动检测并重注补丁，顺手补齐了刚需的 **0 Token 左侧栏双行额度进度条**；
+- 配合内置增量扫描与原生 Skill，让本地化不再是一次性消耗品，而是可随客户端持续演进的自愈工具。
 
 ---
 
