@@ -259,7 +259,15 @@ this.parseQuotaData = parseQuotaDataFunc;
     { in: 'Using the Google Antigravity Python SDK to build AI agents', out: '使用 Google Antigravity Python SDK 构建 AI 智能体。' },
     { in: 'Keep your coding agent up to date with the latest web best practices.', out: '让您的编程智能体始终紧跟最新的现代 Web 开发最佳实践。' },
     { in: 'Unlock the power of agent swarms.', out: '释放多智能体蜂群（Swarm）协同能力。' },
+    // 菜单与自制技能描述回归用例
+    { in: 'Maximize', out: '最大化' },
+    { in: 'Unmaximize', out: '还原大小' },
+    { in: 'Use this skill whenever the user asks to publish, open-source, release, re-release (vNext tag), package, or upload a project...', out: '用于将项目、脚本、CLI 工具或 Antigravity 插件/Skill/MCP 规范化开源并发布到 GitHub（含版本迭代发版）。涵盖发布前隐私与 Git 历史审计、0 Token 环境检测、中英双语 README 生成、SHA256 校验的云端自动 Release 及仓库 About 元数据配置。' },
+    { in: 'Use this skill whenever the user says "汉化antigravity", "汉化 antigravity", "更新汉化", or asks to translate/localize...', out: '当用户发送「汉化antigravity」或提出界面汉化、增量翻译需求时自动激活。全自动执行 Antigravity-CN 插件流水线：增量未翻译检测（core/scan.mjs）、词典更新、打包注入（core/inject.mjs）与对抗性审查（core/review.mjs）。' },
   ];
+
+  const menuJsText = asar.extractFile(paths.asarFile, 'dist/menu.js').toString('utf8');
+  assert('原生菜单 dist/menu.js 已包含 Maximize 最大化映射', menuJsText.includes("'Maximize': '最大化'"));
 
   let casesPassed = true;
   for (const tc of cases) {

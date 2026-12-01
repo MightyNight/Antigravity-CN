@@ -50,7 +50,7 @@ curl -fsSL https://raw.githubusercontent.com/MightyNight/Antigravity-CN/main/ins
 
 ### Method 2: Portable Release Package (No CLI Needed)
 
-1. Download `Antigravity-CN-v2.1.0.zip` from [**Latest Releases**](https://github.com/MightyNight/Antigravity-CN/releases/latest);
+1. Download `Antigravity-CN-v2.1.1.zip` from [**Latest Releases**](https://github.com/MightyNight/Antigravity-CN/releases/latest);
 2. Extract the archive and double-click **`一键安装.bat`** (automatically installs the plugin, dependencies, and initial patch);
 3. **Fully quit and restart Antigravity** (on Windows, right-click the system tray icon to quit first).
 

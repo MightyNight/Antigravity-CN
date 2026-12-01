@@ -1,5 +1,11 @@
 # 更新日志 (Changelog)
 
+## v2.1.1 (2026-12-02)
+
+### 🐛 问题修复与补全
+- **窗口菜单栏 `Maximize` 汉化补全**：在 `core/inject.mjs` 菜单映射表中补全 `Maximize`（最大化）、`Unmaximize`（还原大小）、`Bring All to Front` 等原生菜单项并支持移除 `&` 助记符前缀；修复 `menu.js` 二次注入时跳过更新旧菜单字典的 Bug。
+- **自制技能描述汉化与扫描修复**：在 `core/scan.mjs` 中补充扫描全局独立技能目录（`~/.gemini/config/skills`），修复“含中文触发词的英文长句（如 `antigravity-cn`）被误判为已翻译”的逻辑缺陷，并补全 `github-open-source-release` 与 `antigravity-cn` 描述翻译。
+
 ## v2.1.0 (2026-11-30)
 
 ### ✨ 新增功能

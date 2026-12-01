@@ -175,6 +175,7 @@ export async function scanUntranslated(dataDirArg) {
   const skillRoots = [
     path.join(home, '.gemini', 'antigravity', 'builtin', 'skills'),
     path.join(home, '.gemini', 'config', 'plugins'),
+    path.join(home, '.gemini', 'config', 'skills'),
   ];
 
   for (const root of skillRoots) {
@@ -246,7 +247,7 @@ export async function scanUntranslated(dataDirArg) {
   const translated = [];
 
   candidateSet.forEach((text) => {
-    if (/[\u4e00-\u9fa5]/.test(text)) {
+    if (/[\u4e00-\u9fa5]/.test(text) && !/[a-zA-Z]{3,}\s+[a-zA-Z]{3,}\s+[a-zA-Z]{3,}/.test(text)) {
       translated.push({ original: text, translated: text });
       return;
     }

@@ -81,30 +81,43 @@ function replaceInFile(filePath, replacements) {
   return modified;
 }
 
-const MENU_HELPER = `
+const MENU_HELPER = `// --- Antigravity Menu I18n ---
 const _menuI18n = {
     'File': '文件', 'Edit': '编辑', 'View': '视图', 'Window': '窗口', 'Help': '帮助',
     'Undo': '撤销', 'Redo': '重做', 'Cut': '剪切', 'Copy': '复制', 'Paste': '粘贴',
     'Paste and Match Style': '粘贴并匹配样式', 'Delete': '删除', 'Select All': '全选',
     'Reload': '重新加载', 'Force Reload': '强制重新加载', 'Toggle Developer Tools': '切换开发者工具',
-    'Actual Size': '实际大小', 'Zoom In': '放大', 'Zoom Out': '缩小', 'Toggle Full Screen': '切换全屏',
-    'Minimize': '最小化', 'Zoom': '缩放', 'Close Window': '关闭窗口', 'Close': '关闭'
+    'Actual Size': '实际大小', 'Reset Zoom': '重置缩放', 'Zoom In': '放大', 'Zoom Out': '缩小', 'Toggle Full Screen': '切换全屏',
+    'Minimize': '最小化', 'Maximize': '最大化', 'Unmaximize': '还原大小', 'Zoom': '缩放',
+    'Bring All to Front': '前置全部窗口', 'Close Window': '关闭窗口', 'Close': '关闭',
+    'Quit': '退出', 'Exit': '退出', 'About': '关于', 'Learn More': '了解更多',
+    'Services': '服务', 'Hide': '隐藏', 'Hide Others': '隐藏其他', 'Show All': '全部显示'
 };
 function applyMenuTranslations(m) {
     if (!m || !m.items) return;
     m.items.forEach(function(item) {
-        if (_menuI18n[item.label]) item.label = _menuI18n[item.label];
+        if (item.label) {
+            var cleanLabel = String(item.label).replace(/&/g, '');
+            if (_menuI18n[item.label]) item.label = _menuI18n[item.label];
+            else if (_menuI18n[cleanLabel]) item.label = _menuI18n[cleanLabel];
+        }
         if (item.submenu) applyMenuTranslations(item.submenu);
     });
 }
-`;
+// --- End Menu I18n ---`;
 
 function patchNativeFiles(distDir) {
   const menuJsPath = path.join(distDir, 'menu.js');
   if (fs.existsSync(menuJsPath)) {
     let menuJsContent = fs.readFileSync(menuJsPath, 'utf8');
-    if (!menuJsContent.includes('_menuI18n')) {
-      menuJsContent += '\n' + MENU_HELPER;
+    if (menuJsContent.includes('// --- Antigravity Menu I18n ---')) {
+      menuJsContent = menuJsContent.replace(/\/\/ --- Antigravity Menu I18n ---[\s\S]*?\/\/ --- End Menu I18n ---/g, '').trimEnd();
+    } else if (menuJsContent.includes('_menuI18n')) {
+      const idx = menuJsContent.indexOf('\nconst _menuI18n = {');
+      if (idx !== -1) menuJsContent = menuJsContent.slice(0, idx).trimEnd();
+    }
+
+    if (!menuJsContent.includes('applyMenuTranslations(menu);')) {
       menuJsContent = menuJsContent.replace(
         /item\.label === submenuLabel/g,
         'item.label === submenuLabel || (submenuLabel === "File" && item.label === "文件") || (submenuLabel === "Help" && item.label === "帮助")'
@@ -113,9 +126,11 @@ function patchNativeFiles(distDir) {
         /electron_1\.Menu\.setApplicationMenu\(menu\);/g,
         'applyMenuTranslations(menu); electron_1.Menu.setApplicationMenu(menu);'
       );
-      fs.writeFileSync(menuJsPath, menuJsContent, 'utf8');
-      console.log('      ✓ 已注入原生顶部菜单汉化逻辑: menu.js');
     }
+
+    menuJsContent = menuJsContent + '\n' + MENU_HELPER + '\n';
+    fs.writeFileSync(menuJsPath, menuJsContent, 'utf8');
+    console.log('      ✓ 已更新原生顶部菜单汉化逻辑: menu.js');
 
     replaceInFile(menuJsPath, {
       "label: 'New Window'": "label: '新建窗口'",

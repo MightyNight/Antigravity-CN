@@ -66,9 +66,13 @@ export async function restoreEnglish(dataDirArg) {
       if (fs.existsSync(menuPath)) {
         let menuContent = fs.readFileSync(menuPath, 'utf8');
         if (menuContent.includes('_menuI18n')) {
-          const helperIdx = menuContent.indexOf('\nconst _menuI18n = {');
-          if (helperIdx !== -1) {
-            menuContent = menuContent.slice(0, helperIdx).trimEnd() + '\n';
+          if (menuContent.includes('// --- Antigravity Menu I18n ---')) {
+            menuContent = menuContent.replace(/\/\/ --- Antigravity Menu I18n ---[\s\S]*?\/\/ --- End Menu I18n ---/g, '').trimEnd() + '\n';
+          } else {
+            const helperIdx = menuContent.indexOf('\nconst _menuI18n = {');
+            if (helperIdx !== -1) {
+              menuContent = menuContent.slice(0, helperIdx).trimEnd() + '\n';
+            }
           }
           menuContent = menuContent.replace(/applyMenuTranslations\(menu\);\s*/g, '');
           fs.writeFileSync(menuPath, menuContent, 'utf8');
