@@ -278,10 +278,23 @@ this.parseQuotaData = parseQuotaDataFunc;
     // v2.38.0 外观新增设置回归用例
     { in: 'Seasonal touches', out: '节日氛围点缀' },
     { in: 'Small holiday details through Jan 1', out: '在 1 月 1 日前展示节日细节装饰' },
+    // v2.38.0 Cloud / 动态模板回归用例
+    { in: 'Cloud', out: '云端' },
+    { in: 'Controls permissions for cloud conversations.', out: '控制云端对话的权限。' },
+    { in: 'Controls permissions for enterprise conversations.', out: '控制企业对话的权限。' },
+    { in: 'Configure what the agent can do in local and cloud conversations.', out: '配置智能体在本地和云端对话中可执行的操作。' },
+    { in: 'Manage workspace folders, agent settings, and permissions.', out: '管理工作区文件夹、智能体设置和权限。' },
+    { in: 'Show 3 more subagents', out: '展开其余 3 个子智能体' },
   ];
 
   const menuJsText = asar.extractFile(paths.asarFile, 'dist/menu.js').toString('utf8');
   assert('原生菜单 dist/menu.js 已包含 Maximize 最大化映射', menuJsText.includes("'Maximize': '最大化'"));
+
+  const ipcJsText = asar.extractFile(paths.asarFile, 'dist/ipcHandlers.js').toString('utf8');
+  assert(
+    '主进程 dist/ipcHandlers.js 已包含沙箱配置与漏词桥接通道',
+    ipcJsText.includes('agy-cn:record-missed') && ipcJsText.includes('agy-cn:get-config-sync')
+  );
 
   let missedNodeSafe = true;
   try {

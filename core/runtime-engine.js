@@ -72,6 +72,20 @@
 
     let cachedCfg = null;
     let cachedCfgAt = 0;
+    let cachedIpc = undefined;
+
+    function getIpcRenderer() {
+        if (cachedIpc !== undefined) return cachedIpc;
+        try {
+            if (typeof require === 'function') {
+                const el = require('electron');
+                cachedIpc = (el && el.ipcRenderer) || null;
+                return cachedIpc;
+            }
+        } catch {}
+        cachedIpc = null;
+        return null;
+    }
 
     function getPluginDataDir() {
         try {
@@ -90,6 +104,14 @@
         if (cachedCfg && now - cachedCfgAt < 2000) return cachedCfg;
         cachedCfgAt = now;
         try {
+            const ipc = getIpcRenderer();
+            if (ipc && typeof ipc.sendSync === 'function') {
+                const res = ipc.sendSync('agy-cn:get-config-sync');
+                if (res && typeof res === 'object') {
+                    cachedCfg = res;
+                    return cachedCfg;
+                }
+            }
             if (typeof require === 'function') {
                 const fsMod = require('fs');
                 const pathMod = require('path');
@@ -152,8 +174,14 @@
 
     function flushMissedUiBuffer() {
         missedFlushTimer = null;
-        if (missedBuffer.size === 0 || typeof require !== 'function') return;
+        if (missedBuffer.size === 0) return;
         try {
+            const ipc = getIpcRenderer();
+            if (ipc && typeof ipc.send === 'function') {
+                ipc.send('agy-cn:record-missed', Array.from(missedBuffer));
+                return;
+            }
+            if (typeof require !== 'function') return;
             const fsMod = require('fs');
             const pathMod = require('path');
             const dataDir = getPluginDataDir();
@@ -178,7 +206,7 @@
 
     function recordMissedUiText(elem, rawText) {
         try {
-            if (typeof require !== 'function' || !elem || !elem.closest || !isCollectMissedEnabled()) return;
+            if ((!getIpcRenderer() && typeof require !== 'function') || !elem || !elem.closest || !isCollectMissedEnabled()) return;
             if (missedBuffer.size >= 150) return;
             const trimmed = String(rawText || '').trim().replace(whitespaceRe, ' ');
             if (!isSafeRuntimeUiCandidate(trimmed)) return;
@@ -282,6 +310,59 @@
         }
 
         // 6. 受控动态模板长句处理
+        const mapSurfaceWord = (w) => {
+            const lw = String(w || '').trim().toLowerCase();
+            const map = {
+                cloud: '云端',
+                remote: '远程',
+                local: '本地',
+                enterprise: '企业',
+                project: '项目',
+                workspace: '工作区',
+                folders: '文件夹',
+                resources: '资源',
+            };
+            return map[lw] || w;
+        };
+
+        let m;
+        if ((m = normalized.match(/^Controls permissions for (.+?) conversations\.$/i))) {
+            return replaceTrimmed(text, trimmed, '控制' + mapSurfaceWord(m[1]) + '对话的权限。');
+        }
+        if ((m = normalized.match(/^Configure what the agent can do in local and (.+?) conversations\.$/i))) {
+            return replaceTrimmed(text, trimmed, '配置智能体在本地和' + mapSurfaceWord(m[1]) + '对话中可执行的操作。');
+        }
+        if ((m = normalized.match(/^Configure global network secrets and environment variables for your (.+?) environments\.$/i))) {
+            return replaceTrimmed(text, trimmed, '为您的' + mapSurfaceWord(m[1]) + '环境配置全局网络密钥和环境变量。');
+        }
+        if ((m = normalized.match(/^Configure global network secrets for your (.+?) environments\.$/i))) {
+            return replaceTrimmed(text, trimmed, '为您的' + mapSurfaceWord(m[1]) + '环境配置全局网络密钥。');
+        }
+        if ((m = normalized.match(/^Manage (project|workspace) (folders|resources), agent settings, and permissions\.$/i))) {
+            return replaceTrimmed(text, trimmed, '管理' + mapSurfaceWord(m[1]) + mapSurfaceWord(m[2]) + '、智能体设置和权限。');
+        }
+        if ((m = normalized.match(/^Manage (project|workspace) (folders|resources) and settings\.$/i))) {
+            return replaceTrimmed(text, trimmed, '管理' + mapSurfaceWord(m[1]) + mapSurfaceWord(m[2]) + '和设置。');
+        }
+        if ((m = normalized.match(/^Manage (project|workspace) (folders|resources)\.$/i))) {
+            return replaceTrimmed(text, trimmed, '管理' + mapSurfaceWord(m[1]) + mapSurfaceWord(m[2]) + '。');
+        }
+        if ((m = normalized.match(/^When toggled on, (.+?) will use your AI credits to fulfill model requests once you're out of model quota\. \1 will always use your model quota first before using AI credits\.$/i))) {
+            return replaceTrimmed(text, trimmed, '开启后，当您的模型配额耗尽时，' + m[1] + ' 将使用您的 AI 积分继续响应模型请求。' + m[1] + ' 始终优先消耗模型配额，再使用 AI 积分。');
+        }
+        if ((m = normalized.match(/^Show (\d+) more subagents?$/i))) {
+            return replaceTrimmed(text, trimmed, '展开其余 ' + m[1] + ' 个子智能体');
+        }
+        if ((m = normalized.match(/^Show (\d+) more \(([\d,]+) remaining\)$/i))) {
+            return replaceTrimmed(text, trimmed, '再显示 ' + m[1] + ' 项（剩余 ' + m[2] + ' 项）');
+        }
+        if ((m = normalized.match(/^Show in Sidebar \((\d+)\/(\d+)\)$/i))) {
+            return replaceTrimmed(text, trimmed, '在侧边栏中显示 (' + m[1] + '/' + m[2] + ')');
+        }
+        if ((m = normalized.match(/^Automatically create a new (.+?) workspace when the conversation starts$/i))) {
+            return replaceTrimmed(text, trimmed, '在对话开始时自动创建新的 ' + m[1] + ' 工作区');
+        }
+
         // (A) 针对带倒计时的额度刷新提示
         if (trimmed.includes('it will fully refresh in ')) {
             let res = text.replace(

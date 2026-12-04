@@ -141,6 +141,57 @@ function applyMenuTranslations(m) {
 }
 // --- End Menu I18n ---`;
 
+const IPC_HELPER = `// --- Antigravity I18n IPC ---
+(function() {
+    if (globalThis.__agyCnIpcRegistered) return;
+    globalThis.__agyCnIpcRegistered = true;
+    try {
+        var electronMod = require('electron');
+        var fsMod = require('fs');
+        var pathMod = require('path');
+        var osMod = require('os');
+        var ipcMain = electronMod && electronMod.ipcMain;
+        if (!ipcMain) return;
+        function getDataDir() {
+            var home = (process && process.env && (process.env.USERPROFILE || process.env.HOME)) || osMod.homedir();
+            return pathMod.join(home, '.gemini', 'config', 'plugins', 'Antigravity-CN', '.data');
+        }
+        ipcMain.on('agy-cn:get-config-sync', function(ev) {
+            try {
+                var cfgPath = pathMod.join(getDataDir(), 'config.json');
+                if (fsMod.existsSync(cfgPath)) {
+                    ev.returnValue = JSON.parse(fsMod.readFileSync(cfgPath, 'utf8'));
+                    return;
+                }
+            } catch (e) {}
+            ev.returnValue = {};
+        });
+        ipcMain.on('agy-cn:record-missed', function(_ev, items) {
+            try {
+                if (!Array.isArray(items) || items.length === 0) return;
+                var dataDir = getDataDir();
+                fsMod.mkdirSync(dataDir, { recursive: true });
+                var missedPath = pathMod.join(dataDir, 'runtime-missed.json');
+                var existing = [];
+                if (fsMod.existsSync(missedPath)) {
+                    try {
+                        var parsed = JSON.parse(fsMod.readFileSync(missedPath, 'utf8'));
+                        if (Array.isArray(parsed)) existing = parsed;
+                    } catch (e) {}
+                }
+                var merged = new Set(existing);
+                for (var i = 0; i < items.length; i++) {
+                    if (merged.size >= 150) break;
+                    var s = typeof items[i] === 'string' ? items[i].trim() : '';
+                    if (s && s.length >= 2 && s.length <= 120) merged.add(s);
+                }
+                fsMod.writeFileSync(missedPath, JSON.stringify(Array.from(merged), null, 2), 'utf8');
+            } catch (e) {}
+        });
+    } catch (e) {}
+})();
+// --- End I18n IPC ---`;
+
 function patchNativeFiles(distDir) {
   const menuJsPath = path.join(distDir, 'menu.js');
   if (fs.existsSync(menuJsPath)) {
@@ -198,6 +249,17 @@ function patchNativeFiles(distDir) {
     "'Open workspaces'": "'打开工作区'",
     "'Select Download Folder'": "'选择下载文件夹'",
   });
+
+  const ipcPath = path.join(distDir, 'ipcHandlers.js');
+  if (fs.existsSync(ipcPath)) {
+    let ipcContent = fs.readFileSync(ipcPath, 'utf8');
+    if (ipcContent.includes('// --- Antigravity I18n IPC ---')) {
+      ipcContent = ipcContent.replace(/\/\/ --- Antigravity I18n IPC ---[\s\S]*?\/\/ --- End I18n IPC ---/g, '').trimEnd();
+    }
+    ipcContent = ipcContent + '\n' + IPC_HELPER + '\n';
+    fs.writeFileSync(ipcPath, ipcContent, 'utf8');
+    console.log('      ✓ 已注入沙箱跨进程配置/漏词桥接: ipcHandlers.js');
+  }
 
   replaceInFile(path.join(distDir, 'updater.js'), {
     "title: 'Check for Updates'": "title: '检查更新'",
@@ -272,6 +334,11 @@ export async function injectTranslation(dataDirArg) {
     if (fs.existsSync(menuJsPath)) {
       execFileSync(process.execPath, ['-c', menuJsPath], { stdio: 'inherit' });
       console.log('      ✓ menu.js 语法检查通过！');
+    }
+    const ipcJsPath = path.join(distDir, 'ipcHandlers.js');
+    if (fs.existsSync(ipcJsPath)) {
+      execFileSync(process.execPath, ['-c', ipcJsPath], { stdio: 'inherit' });
+      console.log('      ✓ ipcHandlers.js 语法检查通过！');
     }
 
     console.log('[6/6] 正在重新打包 app.asar...');
