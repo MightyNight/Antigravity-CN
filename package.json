@@ -4,7 +4,7 @@
   "type": "module",
   "private": true,
   "license": "MIT",
-  "description": "Self-contained Chinese localization MCP App, quota widget & auto-sync plugin for Google Antigravity.",
+  "description": "Native Google Antigravity plugin for full Simplified Chinese localization (i18n), dual-row Gemini/Claude quota monitoring, and Auto-Sync updates (MCP App + SessionStart Hook + Skill, 0 Token cost).",
   "repository": {
     "type": "git",
     "url": "https://github.com/MightyNight/Antigravity-CN.git"

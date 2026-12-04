@@ -6,17 +6,19 @@
   "homepage": "https://github.com/MightyNight/Antigravity-CN",
   "repository": "https://github.com/MightyNight/Antigravity-CN",
   "logo": "assets/logo.svg",
-  "description": "Google Antigravity 桌面客户端全量汉化与自愈更新 MCP App 插件：提供左侧边栏控制中心、双行模型额度进度条、更新自动检测覆盖、一键重启与无损还原。",
+  "description": "Google Antigravity 桌面客户端全量简体中文汉化与双行额度监控原生插件（Antigravity Plugin）：集成 MCP App 侧边栏控制中心、Gemini/Claude 实时额度条、SessionStart 更新自愈、一键重启与 SHA256 无损还原（0 Token 消耗）。",
   "author": {
     "name": "MightyNight",
     "url": "https://github.com/MightyNight"
   },
   "keywords": [
     "antigravity-cn",
+    "antigravity-plugin",
     "i18n",
     "chinese",
     "localization",
     "mcp-app",
+    "quota-monitor",
     "antigravity"
   ]
 }

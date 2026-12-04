@@ -6,19 +6,19 @@
 [![Release](https://img.shields.io/github/v/release/MightyNight/Antigravity-CN?color=10b981)](https://github.com/MightyNight/Antigravity-CN/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-slate.svg)](#安装方式)
 
-面向 **Google Antigravity** 桌面客户端的全量中文本地化、实时双行模型额度显示与自愈更新 MCP 插件。  
-纯本地执行、**0 Token 消耗**，一次安装即可在侧边栏图形界面完成全部管理。
+面向 **Google Antigravity** 桌面客户端的原生插件（Antigravity Plugin），集全量简体中文汉化（i18n）、左侧栏 **Gemini / Claude** 实时双行额度进度条与官方更新自愈覆盖于一体。  
+集成 **MCP App 侧边栏控制中心 + `SessionStart` Hook + 原生 Skill**，纯本地执行、**0 Token 消耗**，支持一键安装与 **SHA-256 无损还原**。
 
 ---
 
 ## 💡 项目初衷
 
-Google Antigravity 功能强大，但全英文的 Settings（权限模式、编排器模型、快捷键、浏览器策略、工作区规则）对日常高效理解与精细调参存在一定门槛。最初只是想写个小脚本翻译设置页，但在实际使用中接连踩过**官方静默更新覆盖补丁、误替换通信字段导致对话假死、React 拆分节点与动态后缀漏翻**等坑。
+Google Antigravity 的全英文 Settings（权限模式、编排器模型、快捷键、浏览器策略、工作区规则）对日常高效理解与精细调参存在一定门槛。最初只是想写个小脚本翻译设置页，但在实际使用中接连踩过**官方静默更新覆盖补丁、误替换通信字段导致对话假死、React 拆分节点与动态后缀漏翻**等坑。
 
-与市面上“一次性静态正则替换脚本”不同，**Antigravity-CN** 选择将这些教训全部工程化沉淀进客户端原生插件体系：
-- 严格隔离聊天正文、代码块与通信流，并自带 **25 项对抗性审查**与当前版本 **SHA-256 无损还原**；
-- 通过 **MCP App 图形面板 + `SessionStart` 钩子**，在官方升级后自动检测并重注补丁，顺手补齐了刚需的 **0 Token 左侧栏双行额度进度条**；
-- 配合内置增量扫描与原生 Skill，让本地化不再是一次性消耗品，而是可随客户端持续演进的自愈工具。
+与市面上“一次性静态正则替换脚本”不同，**Antigravity-CN** 将这些实践工程化沉淀为完整的 **Antigravity 原生插件（Plugin）**：
+- 严格隔离聊天正文、代码块与通信流，内置 **26 项对抗性审查**与当前版本 **SHA-256 无损还原**；
+- 通过 **MCP App 侧边栏图形面板 + `SessionStart` 钩子**，在官方升级后自动检测并重注补丁，同时内置 **0 Token 左侧栏双行额度进度条**（实时显示 Gemini / Claude 剩余额度）；
+- 配合实时前端主包（`/main.js`）增量扫描器与原生 `antigravity-cn` Skill，让本地化可随客户端版本持续自愈演进。
 
 ---
 
@@ -27,7 +27,7 @@ Google Antigravity 功能强大，但全英文的 Settings（权限模式、编�
 - **左侧边栏「Antigravity-CN」控制中心**：常驻侧边栏，一键应用汉化、扫描新增英文、一键安全重启、一键还原官方英文版。
 - **更新后自动覆盖（Auto-Sync）**：开启后，每次开启会话（`SessionStart` Hook）或打开面板时自动检测官方升级，发现 `app.asar` 被覆盖即自动重注词库并扫描新增英文。
 - **左侧栏底部双行额度进度条**：在面板内开启「左侧栏底部额度显示」开关后，会在左侧栏「设置」按钮正上方实时展示 **Gemini** 与 **Claude** 剩余额度百分比进度条及重置倒计时（直连本地状态接口，0 Token 消耗，支持手动 `↻` 刷新）。
-- **深度隔离防假死**：严格跳过聊天正文、代码块、终端与编辑器区域；基于 `WeakMap` 跟踪 React 动态节点更新；内置对抗性审查与当前版本 SHA-256 无损还原校验。
+- **深度隔离防假死**：严格跳过聊天正文、代码块、终端与编辑器区域；基于 `WeakMap` 跟踪 React 动态节点更新；内置 26/26 对抗性审查与当前版本 SHA-256 无损还原校验。
 - **原生 AI Skill 联动**：在对话中发送 **`汉化antigravity`** 即可自动触发 `antigravity-cn` Skill，由 AI 读取未翻译报告并增量补全最新词典。
 
 ---
