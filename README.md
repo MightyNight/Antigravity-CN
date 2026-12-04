@@ -25,10 +25,10 @@ Google Antigravity 的全英文 Settings（权限模式、编排器模型、快�
 ## 📸 效果预览
 
 **控制中心与左侧栏双行额度进度条（0 Token）**
-![Antigravity-CN 控制中心与左侧栏双行额度进度条](docs/images/control-panel-overview.png)
+![Antigravity-CN 控制中心与左侧栏双行额度进度条](docs/images/control-panel-overview.webp)
 
 **设置页面全量中文本地化效果**
-![Antigravity 设置页面全量中文本地化效果](docs/images/settings-localized.jpg)
+![Antigravity 设置页面全量中文本地化效果](docs/images/settings-localized.webp)
 
 ---
 

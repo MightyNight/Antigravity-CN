@@ -25,10 +25,10 @@ Unlike one-off regex patchers, **Antigravity-CN** packages those lessons into a 
 ## 📸 Preview
 
 **Control Center & Dual-Row Sidebar Quota Widget (0 Token)**
-![Antigravity-CN Control Center and Sidebar Quota Widget](docs/images/control-panel-overview.png)
+![Antigravity-CN Control Center and Sidebar Quota Widget](docs/images/control-panel-overview.webp)
 
 **Localized Settings View**
-![Antigravity Localized Settings View](docs/images/settings-localized.jpg)
+![Antigravity Localized Settings View](docs/images/settings-localized.webp)
 
 ---
 
