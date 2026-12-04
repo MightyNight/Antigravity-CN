@@ -1353,5 +1353,17 @@
   "Configure global network secrets and environment variables for your cloud environments.": "为您的云端环境配置全局网络密钥和环境变量。",
   "Configure global network secrets and environment variables for your remote environments.": "为您的远程环境配置全局网络密钥和环境变量。",
   "Configure global network secrets for your cloud environments.": "为您的云端环境配置全局网络密钥。",
-  "Configure global network secrets for your remote environments.": "为您的远程环境配置全局网络密钥。"
+  "Configure global network secrets for your remote environments.": "为您的远程环境配置全局网络密钥。",
+  "Invoke a browser agent for web tasks.": "唤起浏览器智能体执行网页交互任务。",
+  "Plan carefully before executing a task.": "在执行任务前先进行审慎的分步规划。",
+  "Interview me to align on a plan.": "通过交互式问答访谈对齐方案细节。",
+  "Invoke a team of agents to autonomously tackle large projects.": "唤起多智能体团队自主协同完成大型项目。",
+  "Reflect on recent successes or corrections to capture reusable skills or rules.": "复盘近期成功经验或纠错记录，沉淀为可复用的技能或规则。",
+  "Invoke the Boost multi-agent orchestrator for complex tasks.": "唤起 Boost 多智能体编排器处理复杂工程与研究任务。",
+  "Compact the conversation now (summarize history to free up the context window).": "立即压缩当前对话（总结历史记录以释放上下文窗口）。",
+  "Run an instruction on a recurring schedule or as a one-time timer.": "按定时周期循环或一次性定时器执行指令。",
+  "Run until the specified goal is completely finished.": "持续自主执行直至指定目标彻底达成。",
+  "Coordinates a parallel swarm of agents using a blackboard.": "通过共享留言板协调多智能体蜂群并行作业。",
+  "Searching…": "搜索中…",
+  "to exit": "键退出"
 }

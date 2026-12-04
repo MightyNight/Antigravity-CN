@@ -41,7 +41,7 @@ interface StatusData {
   scriptsExist: boolean;
 }
 
-const app = new App({ name: 'Antigravity-CN', version: '2.2.1' }, {});
+const app = new App({ name: 'Antigravity-CN', version: '2.2.2' }, {});
 
 let currentStatus: StatusData | null = null;
 let isBusy = false;

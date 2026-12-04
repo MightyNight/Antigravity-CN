@@ -251,7 +251,7 @@
         }
         if (
             elem.closest &&
-            elem.closest('.prose, [data-message], .chat-message, .monaco-editor, .xterm, [data-testid="conversation-item"], [data-testid="message-body"], [data-agy-cn-widget]')
+            elem.closest('.prose, [data-message], .chat-message, .monaco-editor, .xterm, [data-testid="conversation-item"], [data-testid="message-body"], [data-agy-cn-widget], [data-testid="menu-option-label"], [data-testid="menu-option-trailing-label"]')
         ) {
             return true;
         }

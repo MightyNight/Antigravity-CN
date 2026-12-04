@@ -164,6 +164,18 @@ this.parseQuotaData = parseQuotaDataFunc;
   };
   assert('自身额度进度条组件 [data-agy-cn-widget] 被隔离跳过', shouldSkipElement(mockWidget) === true);
 
+  const mockSlashLabel = {
+    nodeType: 1, tagName: 'SPAN', className: '', isContentEditable: false,
+    closest: (sel) => (sel.includes('menu-option-label') ? {} : null),
+  };
+  assert('斜杠指令标识符 [data-testid="menu-option-label"] 被隔离跳过', shouldSkipElement(mockSlashLabel) === true);
+
+  const mockSlashDesc = {
+    nodeType: 1, tagName: 'SPAN', className: '', isContentEditable: false,
+    closest: () => null,
+  };
+  assert('斜杠指令说明 [data-testid="menu-option-description"] 允许翻译', shouldSkipElement(mockSlashDesc) === false);
+
   const futureIso = new Date(Date.now() + 2 * 3600000 + 15 * 60000).toISOString();
   const parsedQuota = parseQuotaData({
     userStatus: {
@@ -285,6 +297,16 @@ this.parseQuotaData = parseQuotaDataFunc;
     { in: 'Configure what the agent can do in local and cloud conversations.', out: '配置智能体在本地和云端对话中可执行的操作。' },
     { in: 'Manage workspace folders, agent settings, and permissions.', out: '管理工作区文件夹、智能体设置和权限。' },
     { in: 'Show 3 more subagents', out: '展开其余 3 个子智能体' },
+    // 对话框斜杠指令菜单回归用例
+    { in: 'Invoke a browser agent for web tasks.', out: '唤起浏览器智能体执行网页交互任务。' },
+    { in: 'Plan carefully before executing a task.', out: '在执行任务前先进行审慎的分步规划。' },
+    { in: 'Interview me to align on a plan.', out: '通过交互式问答访谈对齐方案细节。' },
+    { in: 'Invoke a team of agents to autonomously tackle large projects.', out: '唤起多智能体团队自主协同完成大型项目。' },
+    { in: 'Reflect on recent successes or corrections to capture reusable skills or rules.', out: '复盘近期成功经验或纠错记录，沉淀为可复用的技能或规则。' },
+    { in: 'Invoke the Boost multi-agent orchestrator for complex tasks.', out: '唤起 Boost 多智能体编排器处理复杂工程与研究任务。' },
+    { in: 'Compact the conversation now (summarize history to free up the context window).', out: '立即压缩当前对话（总结历史记录以释放上下文窗口）。' },
+    { in: 'Run an instruction on a recurring schedule or as a one-time timer.', out: '按定时周期循环或一次性定时器执行指令。' },
+    { in: 'Run until the specified goal is completely finished.', out: '持续自主执行直至指定目标彻底达成。' },
   ];
 
   const menuJsText = asar.extractFile(paths.asarFile, 'dist/menu.js').toString('utf8');

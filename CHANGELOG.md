@@ -1,5 +1,12 @@
 # 更新日志 (Changelog)
 
+## v2.2.2 (2026-12-04)
+
+### ✨ 对话框 `/` 指令菜单汉化与标识符保护
+- **全量汉化内置斜杠指令说明**：在 `core/dictionary.json` 补全 `/browser`、`/plan`、`/grill-me`、`/teamwork`、`/learn`、`/boost`、`/compact`、`/schedule`、`/goal`、`/swarm` 等内置指令描述及菜单提示文案（词库增至 1,367 条）。
+- **修复指令名误翻 Bug**：在 `core/runtime-engine.js` 物理隔离 `[data-testid="menu-option-label"]` 与 `[data-testid="menu-option-trailing-label"]`，彻底避免 `/plan` 被误译为「当前订阅方案」、`/browser` 被译为「浏览器」的问题，同时保持右侧说明文字正常汉化。
+- **对抗性审查升级至 30/30**：新增斜杠指令标识符隔离与 9 条内置指令描述回归用例。
+
 ## v2.2.1 (2026-12-04)
 
 ### 🐛 问题修复与引擎加固
