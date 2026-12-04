@@ -2,13 +2,14 @@ import fs from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { resolvePaths } from './paths.mjs';
+import { isNonTranslatableProperNoun } from './proper-nouns.mjs';
 
 const PROTECTED_PATTERNS = [
   /https?:\/\/[^\s)"']+/g,
   /\/(?:browser|plan|goal|compact|schedule|swarm|grill-me|teamwork|learn|boost|github-open-source-release)\b/g,
   /\b(?:core|server|hooks|scripts|app)\/[a-zA-Z0-9._/-]+/g,
   /\b(?:SKILL\.md|plugin\.json|package\.json|app\.asar|README\.md|CHANGELOG\.md)\b/g,
-  /\b(?:Google Antigravity|Antigravity-CN|Antigravity|MCP App|MCP|SessionStart|PreInvocation|Auto-Sync|Deep Research|Gemini Web|Eco Mode|Web-First|GitHub Actions|GitHub|Gemini|Claude|Markdown|SHA-256|SHA256|Node\.js|Token|Tokens|CLI|JSON|API|SDK|Hook|Skill)\b/g,
+  /\b(?:Google Antigravity|Antigravity-CN|Antigravity|Google AI Ultra|Google AI Pro|AI Ultra|AI Pro|MCP App|MCP|SessionStart|PreInvocation|Auto-Sync|Deep Research|Gemini Web|Eco Mode|Web-First|GitHub Actions|GitHub|Gemini|Claude|Markdown|SHA-256|SHA256|Node\.js|Ctrl\+D|Ctrl\+Enter|Token|Tokens|CLI|JSON|API|SDK|Hook|Skill)\b/g,
 ];
 
 function protectTerms(text) {
@@ -103,7 +104,11 @@ export async function autoTranslateUntranslated(dataDirArg, { maxItems = 50 } = 
     return { translatedCount: 0, failedCount: 0, totalAttempted: 0, details: [] };
   }
 
-  const userDict = readJsonSafe(paths.userDictFile, {});
+  const rawUserDict = readJsonSafe(paths.userDictFile, {});
+  const userDict = {};
+  for (const [k, v] of Object.entries(rawUserDict)) {
+    if (!isNonTranslatableProperNoun(k)) userDict[k] = v;
+  }
   const userSkills = readJsonSafe(paths.userSkillPrefixesFile, []);
   const coreDict = readJsonSafe(path.join(paths.coreDir, 'dictionary.json'), {});
   const coreSkills = readJsonSafe(path.join(paths.coreDir, 'skill-prefixes.json'), []);
@@ -119,7 +124,11 @@ export async function autoTranslateUntranslated(dataDirArg, { maxItems = 50 } = 
     const results = await Promise.all(
       batch.map(async (item) => {
         const text = item.text.trim();
-        if (Object.prototype.hasOwnProperty.call(coreDict, text) || Object.prototype.hasOwnProperty.call(userDict, text)) {
+        if (
+          isNonTranslatableProperNoun(text) ||
+          Object.prototype.hasOwnProperty.call(coreDict, text) ||
+          Object.prototype.hasOwnProperty.call(userDict, text)
+        ) {
           return { item, zh: null, skipped: true };
         }
         const zh = await translateEnToZh(text);

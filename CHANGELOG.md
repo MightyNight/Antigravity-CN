@@ -1,5 +1,12 @@
 # 更新日志 (Changelog)
 
+## v2.2.3 (2026-12-05)
+
+### 🛡️ 专有名词与 AI 模型名四层硬保护
+- **新增共享专有名词卫兵（`core/proper-nouns.mjs`）**：在**运行时引擎、运行期漏词捕获、扫描器、0 Token 自动补译与注入合并层**全面拦截 `Gemini 4 Neon`、`Gemini 4 Hydrogen`、`Gemini 4 Carbon`、`Claude Opus/Sonnet`、`Google AI Pro`、`Google Drive`、`Orchestrator`、`Turbo`、单键按键名及工作区/插件 ID，并自动清理本地增量缓存中的历史误译条目。
+- **补全模型选择器与用量统计文案**：新增 `View Usage`（查看用量）、`Higher limits on AI Ultra`、`Thinking effort`、`Weekly limit` 等 30 条高频 UI 文案（核心词库总计 1,397 条），并支持 `Resets in 4h 56m` / `Resets in 4d` 动态重置倒计时汉化。
+- **对抗性审查升级至 31/31**：新增专有名词防误译专项检查及模型/用量回归用例。
+
 ## v2.2.2 (2026-12-04)
 
 ### ✨ 对话框 `/` 指令菜单汉化与标识符保护

@@ -5,6 +5,7 @@ import { execFileSync } from 'child_process';
 import { pathToFileURL } from 'url';
 import * as asar from '@electron/asar';
 import { resolvePaths, readAppVersion } from './paths.mjs';
+import { isNonTranslatableProperNoun } from './proper-nouns.mjs';
 
 export const INJECTION_START = '// --- Antigravity Translation Injection ---';
 export const INJECTION_END = '// --- End Injection ---';
@@ -65,7 +66,11 @@ export function buildInjectionCode(coreDir = resolvePaths().coreDir, dataDir = r
   try {
     if (fs.existsSync(userDictPath)) {
       const parsed = JSON.parse(fs.readFileSync(userDictPath, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) userDict = parsed;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (!isNonTranslatableProperNoun(k)) userDict[k] = v;
+        }
+      }
     }
   } catch {}
   const mergedDict = { ...userDict, ...coreDict };

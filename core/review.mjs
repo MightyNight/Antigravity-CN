@@ -307,7 +307,34 @@ this.parseQuotaData = parseQuotaDataFunc;
     { in: 'Compact the conversation now (summarize history to free up the context window).', out: '立即压缩当前对话（总结历史记录以释放上下文窗口）。' },
     { in: 'Run an instruction on a recurring schedule or as a one-time timer.', out: '按定时周期循环或一次性定时器执行指令。' },
     { in: 'Run until the specified goal is completely finished.', out: '持续自主执行直至指定目标彻底达成。' },
+    // 模型选择器 / 用量统计回归用例
+    { in: 'View Usage', out: '查看用量' },
+    { in: 'Higher limits on AI Ultra', out: 'AI Ultra 享有更高额度上限' },
+    { in: 'Resets in 4h 56m', out: '将在 4 小时 56 分钟后重置' },
+    { in: 'Resets in 4d', out: '将在 4 天后重置' },
   ];
+
+  const properNouns = [
+    'Gemini 4 Neon',
+    'Gemini 4 Hydrogen',
+    'Gemini 4 Carbon',
+    'Gemini 4 Neon High',
+    'Claude Opus 5.5',
+    'Claude Sonnet 5.5',
+    'Google AI Pro',
+    'Google Drive',
+    'Orchestrator',
+    'Obsidian_Vault',
+  ];
+  let properNounProtected = true;
+  for (const pn of properNouns) {
+    const out = translateText(pn);
+    if (out !== pn) {
+      properNounProtected = false;
+      console.error(`  专有名词被误译: "${pn}" -> "${out}"`);
+    }
+  }
+  assert('专有名词与模型名（Gemini/Claude/Google AI Pro 等）受保护不被误译', properNounProtected);
 
   const menuJsText = asar.extractFile(paths.asarFile, 'dist/menu.js').toString('utf8');
   assert('原生菜单 dist/menu.js 已包含 Maximize 最大化映射', menuJsText.includes("'Maximize': '最大化'"));

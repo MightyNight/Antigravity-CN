@@ -144,11 +144,33 @@
     const missedBuffer = new Set();
     let missedFlushTimer = null;
 
+    const AI_MODEL_NAME_RE = /^(?:Gemini|Claude|GPT|Llama|Mistral|DeepSeek|Qwen|Grok)(?:[-\s]+(?:\d+(?:\.\d+)*|Pro|Flash|Ultra|Lite|Mini|Nano|Opus|Sonnet|Haiku|Neon|Carbon|Hydrogen|Argon|Helium|Oxygen|Xenon|Krypton|Omni|Live|Thinking|Preview|Exp|High|Medium|Low|Fast|Max|API|CLI|SDK|Web))+$/i;
+    const BRAND_OR_PRODUCT_RE = /^(?:Google\s+AI\s+(?:Pro|Ultra|Plus|Studio)|AI\s+(?:Pro|Ultra)|Google\s+(?:Drive|Docs|Sheets|Slides|Calendar|Gmail|Chrome|Cloud|Antigravity(?:\s+SDK)?)|Antigravity(?:-CN)?|Orchestrator|Turbo|Mendel|Default\s*\(Mendel\)|Firebase|Figma|Canva|Cloudflare|Netlify|Databricks|Auth0|Looker|ClickUp|Harvey|Bigin|Arize\s+AX|GitHub|Chromium|Electron|Node\.js|Gemini\s+API|Google\s+Antigravity\s+SDK)$/i;
+    const KEYCAP_RE = /^(?:Ctrl|Alt|Shift|Cmd|Meta|Enter|Esc|Tab|Space|Backspace|Delete|Up|Down|Left|Right)$/;
+    const SNAKE_ID_RE = /^[A-Za-z0-9-]+_[A-Za-z0-9_.-]+$/;
+    const PAREN_ID_RE = /\([A-Za-z0-9_-]+_[A-Za-z0-9_-]+\)$/;
+    const SLUG_ID_RE = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+){2,}$/;
+
+    function isNonTranslatableProperNoun(raw) {
+        const s = String(raw || '').trim();
+        if (!s) return false;
+        if (AI_MODEL_NAME_RE.test(s)) return true;
+        if (BRAND_OR_PRODUCT_RE.test(s)) return true;
+        if (KEYCAP_RE.test(s)) return true;
+        if (SNAKE_ID_RE.test(s)) return true;
+        if (PAREN_ID_RE.test(s)) return true;
+        if (SLUG_ID_RE.test(s)) return true;
+        if (s.includes('↵')) return true;
+        if (s.split(/\s+/).length <= 3 && !/[.,!?;:()[\]]/.test(s) && /\b(?:Enter|Ctrl|Alt|Shift|Cmd)$/.test(s)) return true;
+        return false;
+    }
+
     function isSafeRuntimeUiCandidate(trimmed) {
         if (!trimmed || trimmed.length < 2 || trimmed.length > 120) return false;
         if (!/^[A-Z]/.test(trimmed)) return false;
         if (!/[a-z]/.test(trimmed)) return false;
         if (/[\u4e00-\u9fa5]/.test(trimmed)) return false;
+        if (isNonTranslatableProperNoun(trimmed)) return false;
         if (/https?:\/\/|:\/\/|@|\/|\\|\{|\}|\[|\]|<|>|=|;|`/.test(trimmed)) return false;
         if (/\.(js|ts|tsx|jsx|json|md|css|html|exe|bat|ps1|sh|py|png|jpg|svg)$/i.test(trimmed)) return false;
         if (/^(?:Ctrl|Alt|Cmd|Shift|Meta)\+/i.test(trimmed)) return false;
@@ -159,6 +181,7 @@
 
     function isInsideUiChrome(elem) {
         if (!elem || !elem.closest) return false;
+        if (elem.closest('[data-testid="settings-sidebar"]')) return false;
         if (elem.closest(UI_CHROME_SELECTOR)) return true;
         if (typeof document !== 'undefined' && document.querySelector) {
             const settingsSidebar = document.querySelector('[data-testid="settings-sidebar"]');
@@ -272,6 +295,7 @@
         if (!text || typeof text !== 'string') return text;
         const trimmed = text.trim();
         if (!trimmed || !hasLatinRe.test(trimmed)) return text;
+        if (isNonTranslatableProperNoun(trimmed)) return text;
 
         // 1. 精确全匹配（最高优先级，O(1) 字典查表）
         if (Object.prototype.hasOwnProperty.call(dict, trimmed)) {
@@ -361,6 +385,15 @@
         }
         if ((m = normalized.match(/^Automatically create a new (.+?) workspace when the conversation starts$/i))) {
             return replaceTrimmed(text, trimmed, '在对话开始时自动创建新的 ' + m[1] + ' 工作区');
+        }
+        if ((m = normalized.match(/^Resets in (\d+)\s*d(?:\s+(\d+)\s*h)?$/i))) {
+            return replaceTrimmed(text, trimmed, m[2] ? ('将在 ' + m[1] + ' 天 ' + m[2] + ' 小时后重置') : ('将在 ' + m[1] + ' 天后重置'));
+        }
+        if ((m = normalized.match(/^Resets in (\d+)\s*h(?:\s+(\d+)\s*m)?$/i))) {
+            return replaceTrimmed(text, trimmed, m[2] ? ('将在 ' + m[1] + ' 小时 ' + m[2] + ' 分钟后重置') : ('将在 ' + m[1] + ' 小时后重置'));
+        }
+        if ((m = normalized.match(/^Resets in (\d+)\s*m$/i))) {
+            return replaceTrimmed(text, trimmed, '将在 ' + m[1] + ' 分钟后重置');
         }
 
         // (A) 针对带倒计时的额度刷新提示

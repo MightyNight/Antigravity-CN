@@ -6,6 +6,7 @@ import { pathToFileURL } from 'url';
 import * as asar from '@electron/asar';
 import { resolvePaths } from './paths.mjs';
 import { buildInjectionCode } from './inject.mjs';
+import { isNonTranslatableProperNoun } from './proper-nouns.mjs';
 
 function parseSkillDescription(markdownText) {
   const fmMatch = markdownText.match(/^---\r?\n([\s\S]*?)\r?\n---/);
@@ -120,7 +121,7 @@ export async function scanUntranslated(dataDirArg, options = {}) {
   const addCandidate = (text, source) => {
     if (!text) return;
     const t = String(text).trim();
-    if (!t || candidateMap.has(t)) return;
+    if (!t || candidateMap.has(t) || isNonTranslatableProperNoun(t)) return;
     candidateMap.set(t, source);
   };
 
@@ -277,10 +278,12 @@ export async function scanUntranslated(dataDirArg, options = {}) {
     }
   });
 
-  // 自动裁剪已经被翻译掉的运行期漏词
+  // 自动裁剪已经被翻译掉或属于专有名词保护范围的运行期漏词
   if (runtimeMissedRaw.length > 0) {
     try {
-      const remaining = runtimeMissedRaw.filter((item) => translateText(item) === item);
+      const remaining = runtimeMissedRaw.filter(
+        (item) => !isNonTranslatableProperNoun(item) && translateText(item) === item
+      );
       fs.writeFileSync(paths.runtimeMissedFile, JSON.stringify(remaining, null, 2), 'utf8');
     } catch {}
   }
