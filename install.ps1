@@ -5,60 +5,154 @@ Write-Host "   Antigravity-CN 一键在线安装脚本 (Windows)" -ForegroundCol
 Write-Host "   Repo: https://github.com/MightyNight/Antigravity-CN" -ForegroundColor DarkGray
 Write-Host "========================================================`n" -ForegroundColor Cyan
 
-# 1. Check Node.js >= 18
-try {
-    $nodeVerRaw = (& node -v).Trim()
-    $nodeMajor = [int]($nodeVerRaw.TrimStart('v').Split('.')[0])
-    if ($nodeMajor -lt 18) {
-        throw "需要 Node.js >= 18，当前版本为 $nodeVerRaw"
-    }
-    Write-Host "[1/4] Node.js 检测通过: $nodeVerRaw" -ForegroundColor Green
-} catch {
-    Write-Host "[错误] 未检测到可用的 Node.js (>= 18)。请先安装 Node.js 后重试。" -ForegroundColor Red
-    exit 1
+function Test-NodeReady {
+    try {
+        $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+        if (-not $nodeCmd) {
+            $stdNode = Join-Path $env:ProgramFiles "nodejs\node.exe"
+            if (Test-Path $stdNode) {
+                $env:PATH = (Join-Path $env:ProgramFiles "nodejs") + ";" + $env:PATH
+            }
+        }
+        $verRaw = (& node -v 2>$null).Trim()
+        if (-not $verRaw) { return $null }
+        $major = [int]($verRaw.TrimStart('v').Split('.')[0])
+        if ($major -ge 18) { return $verRaw }
+    } catch {}
+    return $null
 }
+
+# 1. Check / Auto-install Node.js >= 18
+$nodeVer = Test-NodeReady
+if (-not $nodeVer) {
+    Write-Host "[提示] 未检测到可用的 Node.js (>= 18)。" -ForegroundColor Yellow
+    $ans = Read-Host "是否立即自动下载并安装 Node.js 22 LTS？(Y/n)"
+    if ($ans -and $ans -notmatch '^(y|yes)$') {
+        Write-Host "[已取消] 请先安装 Node.js >= 18 后重试: https://nodejs.org/" -ForegroundColor Red
+        exit 1
+    }
+
+    $installed = $false
+    try {
+        $wg = Get-Command winget -ErrorAction SilentlyContinue
+        if ($wg) {
+            $null = & winget --version 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "正在尝试通过 winget 安装 Node.js LTS..." -ForegroundColor Cyan
+                & winget install --id OpenJS.NodeJS.LTS -e --accept-source-agreements --accept-package-agreements
+                if ($LASTEXITCODE -eq 0) { $installed = $true }
+            }
+        }
+    } catch {}
+
+    if (-not $installed) {
+        Write-Host "正在从国内镜像下载 Node.js 22 LTS 安装包..." -ForegroundColor Cyan
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
+        $msiFile = Join-Path $env:TEMP "nodejs-lts-setup.msi"
+        foreach ($base in @("https://npmmirror.com/mirrors/node", "https://nodejs.org/dist")) {
+            try {
+                $idx = Invoke-RestMethod -Uri "$base/index.json" -TimeoutSec 12
+                $lts = $idx | Where-Object { $_.version -match '^v22\.' -and $_.lts } | Select-Object -First 1
+                if (-not $lts) { $lts = $idx | Where-Object { $_.lts } | Select-Object -First 1 }
+                if ($lts) {
+                    $ver = $lts.version
+                    Invoke-WebRequest -Uri "$base/$ver/node-$ver-$arch.msi" -OutFile $msiFile -UseBasicParsing -TimeoutSec 120
+                    if (Test-Path $msiFile) { break }
+                }
+            } catch {}
+        }
+        if (-not (Test-Path $msiFile)) {
+            Write-Host "[错误] 自动下载 Node.js 失败，请手动安装: https://nodejs.org/" -ForegroundColor Red
+            exit 1
+        }
+        $proc = Start-Process msiexec.exe -ArgumentList "/i", "`"$msiFile`"", "/passive", "/norestart" -Wait -PassThru
+        Remove-Item $msiFile -Force -ErrorAction SilentlyContinue
+        if ($proc.ExitCode -ne 0) {
+            Write-Host "[错误] Node.js 安装异常，退出码: $($proc.ExitCode)" -ForegroundColor Red
+            exit 1
+        }
+    }
+    $env:PATH = (Join-Path $env:ProgramFiles "nodejs") + ";" + [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+    $nodeVer = Test-NodeReady
+    if (-not $nodeVer) {
+        Write-Host "[提示] Node.js 已安装，请重新打开 PowerShell 后再执行安装命令。" -ForegroundColor Yellow
+        exit 1
+    }
+}
+Write-Host "[1/4] Node.js 检测通过: $nodeVer" -ForegroundColor Green
 
 $pluginsRoot = Join-Path $env:USERPROFILE ".gemini\config\plugins"
 $targetDir = Join-Path $pluginsRoot "Antigravity-CN"
 New-Item -ItemType Directory -Force -Path $pluginsRoot | Out-Null
 
-# 2. Fetch repository
+# 2. Fetch repository (Git -> GitHub ZIP -> Domestic mirror ZIP)
 Write-Host "[2/4] 正在拉取 Antigravity-CN 最新版本..." -ForegroundColor Yellow
+$fetched = $false
 $hasGit = $null -ne (Get-Command git -ErrorAction SilentlyContinue)
 if ($hasGit) {
-    if (Test-Path (Join-Path $targetDir ".git")) {
-        Push-Location $targetDir
-        git pull --ff-only origin main
-        Pop-Location
-    } else {
-        if (Test-Path $targetDir) { Remove-Item $targetDir -Recurse -Force }
-        git clone --depth 1 https://github.com/MightyNight/Antigravity-CN.git $targetDir
-    }
-} else {
+    try {
+        if (Test-Path (Join-Path $targetDir ".git")) {
+            Push-Location $targetDir
+            git pull --ff-only origin main
+            Pop-Location
+            if ($LASTEXITCODE -eq 0) { $fetched = $true }
+        } else {
+            if (Test-Path $targetDir) { Remove-Item $targetDir -Recurse -Force }
+            git clone --depth 1 https://github.com/MightyNight/Antigravity-CN.git $targetDir
+            if ($LASTEXITCODE -eq 0) { $fetched = $true }
+        }
+    } catch {}
+}
+
+if (-not $fetched) {
     $tmpZip = Join-Path $env:TEMP "Antigravity-CN-main.zip"
     $tmpExtract = Join-Path $env:TEMP "Antigravity-CN-extract"
-    if (Test-Path $tmpZip) { Remove-Item $tmpZip -Force }
-    if (Test-Path $tmpExtract) { Remove-Item $tmpExtract -Recurse -Force }
-    Invoke-WebRequest -Uri "https://github.com/MightyNight/Antigravity-CN/archive/refs/heads/main.zip" -OutFile $tmpZip -UseBasicParsing
-    Expand-Archive -Path $tmpZip -DestinationPath $tmpExtract -Force
-    $extractedSub = Get-ChildItem $tmpExtract | Select-Object -First 1
-    if (Test-Path $targetDir) { Remove-Item $targetDir -Recurse -Force }
-    Move-Item $extractedSub.FullName $targetDir -Force
+    $zipUrls = @(
+        "https://github.com/MightyNight/Antigravity-CN/archive/refs/heads/main.zip",
+        "https://ghfast.top/https://github.com/MightyNight/Antigravity-CN/archive/refs/heads/main.zip"
+    )
+    foreach ($u in $zipUrls) {
+        try {
+            if (Test-Path $tmpZip) { Remove-Item $tmpZip -Force }
+            if (Test-Path $tmpExtract) { Remove-Item $tmpExtract -Recurse -Force }
+            Invoke-WebRequest -Uri $u -OutFile $tmpZip -UseBasicParsing -TimeoutSec 30
+            Expand-Archive -Path $tmpZip -DestinationPath $tmpExtract -Force
+            $extractedSub = Get-ChildItem $tmpExtract | Select-Object -First 1
+            if (Test-Path $targetDir) { Remove-Item $targetDir -Recurse -Force }
+            Move-Item $extractedSub.FullName $targetDir -Force
+            $fetched = $true
+            break
+        } catch {}
+    }
     Remove-Item $tmpZip -Force -ErrorAction SilentlyContinue
     Remove-Item $tmpExtract -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+if (-not $fetched) {
+    Write-Host "[错误] 拉取 Antigravity-CN 仓库失败，请检查网络连接。" -ForegroundColor Red
+    exit 1
 }
 
 # 3. Install dependencies & build UI if needed
 Write-Host "[3/4] 正在安装插件依赖..." -ForegroundColor Yellow
 Push-Location $targetDir
-npm.cmd install --no-audit --no-fund
+try {
+    & npm.cmd install --no-audit --no-fund
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "默认 npm 源较慢，正在切换 npmmirror 国内镜像重试..." -ForegroundColor Yellow
+        & npm.cmd install --no-audit --no-fund --registry=https://registry.npmmirror.com
+    }
+} catch {
+    & npm.cmd install --no-audit --no-fund --registry=https://registry.npmmirror.com
+}
 if (-not (Test-Path "app\dist\panel.html")) {
-    npm.cmd run build
+    & npm.cmd run build
 }
 
 # 4. Inject translation
 Write-Host "[4/4] 正在执行汉化注入..." -ForegroundColor Yellow
-node core/inject.mjs
+& node core/inject.mjs
 Pop-Location
 
 Write-Host "`n========================================================" -ForegroundColor Green

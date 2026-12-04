@@ -16,43 +16,67 @@
 Google Antigravity 的全英文 Settings（权限模式、编排器模型、快捷键、浏览器策略、工作区规则）对日常高效理解与精细调参存在一定门槛。最初只是想写个小脚本翻译设置页，但在实际使用中接连踩过**官方静默更新覆盖补丁、误替换通信字段导致对话假死、React 拆分节点与动态后缀漏翻**等坑。
 
 与市面上“一次性静态正则替换脚本”不同，**Antigravity-CN** 将这些实践工程化沉淀为完整的 **Antigravity 原生插件（Plugin）**：
-- 严格隔离聊天正文、代码块与通信流，内置 **26 项对抗性审查**与当前版本 **SHA-256 无损还原**；
+- 严格隔离聊天正文、代码块与通信流，内置 **27 项对抗性审查**与当前版本 **SHA-256 无损还原**；
 - 通过 **MCP App 侧边栏图形面板 + `SessionStart` 钩子**，在官方升级后自动检测并重注补丁，同时内置 **0 Token 左侧栏双行额度进度条**（实时显示 Gemini / Claude 剩余额度）；
-- 配合实时前端主包（`/main.js`）增量扫描器与原生 `antigravity-cn` Skill，让本地化可随客户端版本持续自愈演进。
+- 配合实时前端主包（`/main.js`）增量扫描器与原生 `antigravity-cn` Skill，让本地化可随客户端版本持续自愈演进（已适配 **Antigravity v2.38.0**）。
+
+---
+
+## 📸 效果预览
+
+**控制中心与左侧栏双行额度进度条（0 Token）**
+![Antigravity-CN 控制中心与左侧栏双行额度进度条](docs/images/control-panel-overview.png)
+
+**设置页面全量中文本地化效果**
+![Antigravity 设置页面全量中文本地化效果](docs/images/settings-localized.jpg)
 
 ---
 
 ## ✨ 核心特性
 
-- **左侧边栏「Antigravity-CN」控制中心**：常驻侧边栏，一键应用汉化、扫描新增英文、一键安全重启、一键还原官方英文版。
-- **更新后自动覆盖（Auto-Sync）**：开启后，每次开启会话（`SessionStart` Hook）或打开面板时自动检测官方升级，发现 `app.asar` 被覆盖即自动重注词库并扫描新增英文。
+- **左侧边栏「Antigravity-CN」控制中心**：常驻侧边栏，一键自检补译并应用汉化、免还原切换中/英文、同步云端最新词库、一键安全重启、一键还原官方英文版。
+- **两层“核心精简 + 随用随补”动态词库（0 Token 自动补译）**：核心词库保持精简精准；点击「🚀 一键应用汉化」自动扫描已安装插件/`SKILL.md` 及运行期捕获的 UI 漏词，调用 0 Token 引擎补译写入用户按需词库并立即注入，无需手动复制发给 AI。
+- **更新后自动覆盖（Auto-Sync）**：开启后，每次开启会话（`SessionStart` Hook）或打开面板时自动检测官方升级，发现 `app.asar` 被覆盖即自动重注词库并按需补译。
 - **左侧栏底部双行额度进度条**：在面板内开启「左侧栏底部额度显示」开关后，会在左侧栏「设置」按钮正上方实时展示 **Gemini** 与 **Claude** 剩余额度百分比进度条及重置倒计时（直连本地状态接口，0 Token 消耗，支持手动 `↻` 刷新）。
-- **深度隔离防假死**：严格跳过聊天正文、代码块、终端与编辑器区域；基于 `WeakMap` 跟踪 React 动态节点更新；内置 26/26 对抗性审查与当前版本 SHA-256 无损还原校验。
-- **原生 AI Skill 联动**：在对话中发送 **`汉化antigravity`** 即可自动触发 `antigravity-cn` Skill，由 AI 读取未翻译报告并增量补全最新词典。
+- **深度隔离防假死**：严格跳过聊天正文、代码块、终端与编辑器区域；基于 `WeakMap` 跟踪 React 动态节点更新；内置 27/27 对抗性审查与当前版本 SHA-256 无损还原校验。
+- **原生 AI Skill 联动**：在对话中发送 **`汉化antigravity`** 即可自动触发 `antigravity-cn` Skill，由 AI 读取未翻译报告并增量精修词典。
 
 ---
 
 ## 📦 安装方式
 
-> **前置要求**：已安装 [Node.js](https://nodejs.org/)（`>= 18`）与 Google Antigravity 桌面客户端。
+> **零门槛依赖**：安装脚本内置 **Node.js 22 LTS 自动检测与一键安装**（Windows 支持 `winget` 与 `npmmirror` 国内镜像自动安装 `.msi`），无需手动配置环境。
+
+> 🤖 **AI 助手一键代装（推荐）**：直接复制下面这句话发给 Antigravity 或任意 AI 编程助手即可自动完成安装：  
+> `请帮我克隆 https://github.com/MightyNight/Antigravity-CN.git 到 ~/.gemini/config/plugins/Antigravity-CN，运行 npm install && node core/inject.mjs 完成安装与首次汉化。`
 
 ### 方式一：指令一键在线安装（推荐）
 
 **Windows（PowerShell）：**
 ```powershell
+# 国内镜像加速（推荐）
+irm https://fastly.jsdelivr.net/gh/MightyNight/Antigravity-CN@main/install.ps1 | iex
+
+# GitHub Raw 直连
 irm https://raw.githubusercontent.com/MightyNight/Antigravity-CN/main/install.ps1 | iex
 ```
 
 **macOS / Linux（Terminal）：**
 ```bash
+# 国内镜像加速（推荐）
+curl -fsSL https://fastly.jsdelivr.net/gh/MightyNight/Antigravity-CN@main/install.sh | bash
+
+# GitHub Raw 直连
 curl -fsSL https://raw.githubusercontent.com/MightyNight/Antigravity-CN/main/install.sh | bash
 ```
 
 ### 方式二：下载一键安装包（免命令行）
 
-1. 前往 [**Releases 最新版本页**](https://github.com/MightyNight/Antigravity-CN/releases/latest) 下载 `Antigravity-CN-v2.1.1.zip`；
-2. 解压后，双击运行文件夹内的 **`一键安装.bat`**（会自动复制到插件目录、安装依赖并完成首次汉化注入）；
+1. 前往 [**Releases 最新版本页**](https://github.com/MightyNight/Antigravity-CN/releases/latest) 下载 `Antigravity-CN-v2.2.0.zip`；
+2. 解压后，双击运行文件夹内的 **`一键安装.bat`**（自动检测并补装 Node.js、复制到插件目录、安装依赖并完成首次汉化注入）；
 3. **完全退出并重启 Antigravity**（Windows 请在右下角托盘右键退出后重开）。
+
+> 🍎 **macOS 提示**：由于本方案会向 `app.asar` 注入汉化代码，macOS 下若系统提示应用签名变更或需要重新授权钥匙串（Keychain），可在终端执行 `codesign --force --deep --sign - /Applications/Antigravity.app` 后再打开。
 
 ### 方式三：手动克隆安装
 

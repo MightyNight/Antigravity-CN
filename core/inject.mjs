@@ -44,23 +44,58 @@ export function buildInjectionCode(coreDir = resolvePaths().coreDir, dataDir = r
   const enginePath = path.join(coreDir, 'runtime-engine.js');
   const dictPath = path.join(coreDir, 'dictionary.json');
   const skillsPath = path.join(coreDir, 'skill-prefixes.json');
+  const userDictPath = path.join(dataDir, 'user-dictionary.json');
+  const userSkillsPath = path.join(dataDir, 'user-skill-prefixes.json');
   const cfgPath = path.join(dataDir, 'config.json');
 
   let showQuotaWidget = false;
+  let enableTranslation = true;
+  let collectMissedUi = true;
   try {
     if (fs.existsSync(cfgPath)) {
       const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
       showQuotaWidget = Boolean(cfg.showQuotaWidget);
+      if (typeof cfg.enableTranslation === 'boolean') enableTranslation = cfg.enableTranslation;
+      if (typeof cfg.collectMissedUi === 'boolean') collectMissedUi = cfg.collectMissedUi;
     }
   } catch {}
 
+  const coreDict = JSON.parse(fs.readFileSync(dictPath, 'utf8'));
+  let userDict = {};
+  try {
+    if (fs.existsSync(userDictPath)) {
+      const parsed = JSON.parse(fs.readFileSync(userDictPath, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) userDict = parsed;
+    }
+  } catch {}
+  const mergedDict = { ...userDict, ...coreDict };
+
+  const coreSkills = JSON.parse(fs.readFileSync(skillsPath, 'utf8'));
+  let userSkills = [];
+  try {
+    if (fs.existsSync(userSkillsPath)) {
+      const parsed = JSON.parse(fs.readFileSync(userSkillsPath, 'utf8'));
+      if (Array.isArray(parsed)) userSkills = parsed;
+    }
+  } catch {}
+  const seenPrefixes = new Set(coreSkills.map((s) => s.prefix));
+  const mergedSkills = [...coreSkills];
+  for (const s of userSkills) {
+    if (s && s.prefix && s.chinese && !seenPrefixes.has(s.prefix)) {
+      seenPrefixes.add(s.prefix);
+      mergedSkills.push(s);
+    }
+  }
+
   let code = fs.readFileSync(enginePath, 'utf8');
-  const dictJson = fs.readFileSync(dictPath, 'utf8').trim();
-  const skillsJson = fs.readFileSync(skillsPath, 'utf8').trim();
+  const dictJson = JSON.stringify(mergedDict);
+  const skillsJson = JSON.stringify(mergedSkills);
 
   code = code.replace('/*__DICT_JSON__*/{}', () => dictJson);
   code = code.replace('/*__SKILL_PREFIXES_JSON__*/[]', () => skillsJson);
   code = code.replace('/*__SHOW_QUOTA_WIDGET__*/false', () => String(showQuotaWidget));
+  code = code.replace('/*__ENABLE_TRANSLATION__*/true', () => String(enableTranslation));
+  code = code.replace('/*__COLLECT_MISSED_UI__*/true', () => String(collectMissedUi));
   return code;
 }
 

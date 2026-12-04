@@ -9,12 +9,18 @@ export { resolvePaths };
 
 export function readConfig(dataDir) {
   const { configFile } = resolvePaths(dataDir);
+  const defaults = {
+    autoCheckAndApply: false,
+    showQuotaWidget: false,
+    enableTranslation: true,
+    collectMissedUi: true,
+  };
   try {
     if (fs.existsSync(configFile)) {
-      return { autoCheckAndApply: false, showQuotaWidget: false, ...JSON.parse(fs.readFileSync(configFile, 'utf8')) };
+      return { ...defaults, ...JSON.parse(fs.readFileSync(configFile, 'utf8')) };
     }
   } catch {}
-  return { autoCheckAndApply: false, showQuotaWidget: false };
+  return defaults;
 }
 
 export function writeConfig(dataDir, partial) {
@@ -76,6 +82,23 @@ export function getStatus(dataDirArg) {
     }
   } catch {}
 
+  const countJsonEntries = (filePath, isArray = false) => {
+    try {
+      if (!fs.existsSync(filePath)) return 0;
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (isArray) return Array.isArray(parsed) ? parsed.length : 0;
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? Object.keys(parsed).length : 0;
+    } catch {
+      return 0;
+    }
+  };
+
+  const coreDictCount = countJsonEntries(path.join(paths.coreDir, 'dictionary.json'), false);
+  const userDictCount = countJsonEntries(paths.userDictFile, false);
+  const userSkillCount = countJsonEntries(paths.userSkillPrefixesFile, true);
+  const runtimeMissedCount = countJsonEntries(paths.runtimeMissedFile, true);
+  const nodeMajor = Number(String(process.versions.node || '0').split('.')[0]) || 0;
+
   return {
     appVersion,
     stampedVersion,
@@ -84,21 +107,45 @@ export function getStatus(dataDirArg) {
     needsReinject,
     autoCheckAndApply: Boolean(cfg.autoCheckAndApply),
     showQuotaWidget: Boolean(cfg.showQuotaWidget),
+    enableTranslation: cfg.enableTranslation !== false,
+    collectMissedUi: cfg.collectMissedUi !== false,
     lastAutoSync: state.lastAutoSync || null,
     untranslatedReport,
+    envHealth: {
+      nodeVersion: process.version,
+      nodeOk: nodeMajor >= 18,
+      asarExists: fs.existsSync(paths.asarFile),
+      hasBackup,
+      coreDictCount,
+      userDictCount,
+      userSkillCount,
+      runtimeMissedCount,
+    },
     scriptsDir: paths.coreDir,
     scriptsExist,
   };
 }
 
-export function runScript(scriptName, dataDirArg) {
+export function clearIncrementalData(dataDirArg, scope = 'user-dict') {
+  const paths = resolvePaths(dataDirArg);
+  if (scope === 'missed') {
+    fs.writeFileSync(paths.runtimeMissedFile, '[]\n', 'utf8');
+    return { ok: true, output: '已清空运行期捕获的待补译缓存。' };
+  }
+  fs.writeFileSync(paths.userDictFile, '{}\n', 'utf8');
+  fs.writeFileSync(paths.userSkillPrefixesFile, '[]\n', 'utf8');
+  fs.writeFileSync(paths.runtimeMissedFile, '[]\n', 'utf8');
+  return { ok: true, output: '已清空用户按需增量词库与运行期漏词缓存。' };
+}
+
+export function runScript(scriptName, dataDirArg, extraArgs = []) {
   const paths = resolvePaths(dataDirArg);
   const scriptPath = `${paths.coreDir}/${scriptName}`;
   if (!fs.existsSync(scriptPath)) {
     return { ok: false, output: `脚本不存在: ${scriptPath}` };
   }
   try {
-    const stdout = execFileSync(process.execPath, [scriptPath], {
+    const stdout = execFileSync(process.execPath, [scriptPath, ...extraArgs], {
       cwd: paths.pluginRoot,
       env: { ...process.env, ANTIGRAVITY_I18N_DATA_DIR: paths.dataDir },
       encoding: 'utf8',
@@ -153,14 +200,26 @@ export function autoSyncIfNeeded({ dataDirArg, force = false } = {}) {
     };
   }
 
-  const scanRes = runScript('scan.mjs', paths.dataDir);
-  const statusAfter = getStatus(paths.dataDir);
-  const untranslatedCount = statusAfter.untranslatedReport?.untranslatedCount ?? 0;
+  let scanRes = runScript('scan.mjs', paths.dataDir);
+  let statusAfter = getStatus(paths.dataDir);
+  let untranslatedCount = statusAfter.untranslatedReport?.untranslatedCount ?? 0;
+  let autoTranslateLog = '';
+
+  if (untranslatedCount > 0) {
+    const trRes = runScript('auto-translate.mjs', paths.dataDir);
+    if (trRes.ok) {
+      autoTranslateLog = trRes.output;
+      runScript('inject.mjs', paths.dataDir);
+      scanRes = runScript('scan.mjs', paths.dataDir);
+      statusAfter = getStatus(paths.dataDir);
+      untranslatedCount = statusAfter.untranslatedReport?.untranslatedCount ?? 0;
+    }
+  }
 
   const syncRecord = {
     timestamp: new Date().toISOString(),
     action: 'reinjected',
-    message: `检测到新版本或未汉化状态，已自动覆盖应用汉化（新增未翻译 ${untranslatedCount} 项），请重启 Antigravity 生效`,
+    message: `检测到新版本或未汉化状态，已自动覆盖应用汉化（剩余未翻译 ${untranslatedCount} 项），请重启 Antigravity 生效`,
     untranslatedCount,
   };
   writeState(paths.dataDir, { lastAutoSync: syncRecord });
@@ -168,9 +227,10 @@ export function autoSyncIfNeeded({ dataDirArg, force = false } = {}) {
   const combinedLog = [
     '=== [Auto-Sync] 检测到版本更新或汉化失效，已自动覆盖应用 ===',
     injectRes.output,
+    autoTranslateLog ? `\n=== [Auto-Sync] 0 Token 自动补译 ===\n${autoTranslateLog}` : '',
     '\n=== [Auto-Sync] 增量词条扫描结果 ===',
     scanRes.output,
-  ].join('\n');
+  ].filter(Boolean).join('\n');
 
   return {
     changed: true,

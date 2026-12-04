@@ -1,5 +1,15 @@
 # 更新日志 (Changelog)
 
+## v2.2.0 (2026-12-04)
+
+### ✨ 核心升级与精准优化
+- **控制中心单屏极简重构**：合并顶栏与状态指标条、精简主操作为单行 3 键（一键应用汉化 / 同步云端词库 / 重启生效）、合并 3 个日常开关为一张分组卡片、折叠高级与维护工具抽屉，一屏清晰展示且零冗余按钮。
+- **全面适配 Antigravity v2.38.0**：补全外观设置新增的 `Seasonal touches`（节日氛围点缀）与侧边栏二级菜单（`Archived Only`、`Auto Pin`、`Decorations`、`Filters`、`Subtitle`、`Last Updated`、`Status`、`Advanced` 等 37 项）。
+- **一键自检 + 0 Token 自动补译闭环**：在控制面板点击 **「🚀 一键应用汉化」** 时，自动联动 `scan.mjs` + `core/auto-translate.mjs`（Google/MyMemory 0 Token 补译 + 专有名词保护），直接将新增插件/技能/界面漏词写入用户按需词库并完成注入，无需再手动复制发送给 AI。
+- **两层“核心精简 + 随用随补”动态词库架构**：精选核心词库（`core/dictionary.json`）与用户按需增量（`.data/user-dictionary.json`）解耦；升级运行期漏词捕获规则（修复 `[data-testid*="setting"]` 单数匹配与设置弹窗覆盖，严格隔离聊天、代码与对话标题），并新增 **「☁️ 同步云端词库」** 自动去重裁剪。
+- **免还原一键切换中/英文**：控制面板新增「启用中文界面」开关，关闭后保留补丁不卸载，刷新或重启即可切回英文对照。
+- **新手零门槛安装与国内镜像**：`install.ps1`、`一键安装.bat`（联动 `scripts/ensure-node.ps1`）与 `install.sh` 支持未检测到 Node.js >= 18 时自动下载安装 Node.js 22 LTS，并内置 `npmmirror` / `fastly.jsdelivr.net` 国内镜像回退；中英 README 新增脱敏实机效果截图。
+
 ## v2.1.1 (2026-12-02)
 
 ### 🐛 问题修复与补全

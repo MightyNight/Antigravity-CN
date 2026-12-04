@@ -264,10 +264,40 @@ this.parseQuotaData = parseQuotaDataFunc;
     { in: 'Unmaximize', out: '还原大小' },
     { in: 'Use this skill whenever the user asks to publish, open-source, release, re-release (vNext tag), package, or upload a project...', out: '用于将项目、脚本、CLI 工具或 Antigravity 插件/Skill/MCP 规范化开源并发布到 GitHub（含版本迭代发版）。涵盖发布前隐私与 Git 历史审计、0 Token 环境检测、中英双语 README 生成、SHA256 校验的云端自动 Release 及仓库 About 元数据配置。' },
     { in: 'Use this skill whenever the user says "汉化antigravity", "汉化 antigravity", "更新汉化", or asks to translate/localize...', out: '当用户发送「汉化antigravity」或提出界面汉化、增量翻译需求时自动激活。全自动执行 Antigravity-CN 插件流水线：增量未翻译检测（core/scan.mjs）、词典更新、打包注入（core/inject.mjs）与对抗性审查（core/review.mjs）。' },
+    // 侧边栏自定义二级菜单回归用例
+    { in: 'Archived Only', out: '仅显示已归档' },
+    { in: 'Auto Pin', out: '自动置顶' },
+    { in: 'Decorations', out: '状态徽标' },
+    { in: 'Filters', out: '筛选条件' },
+    { in: 'Subtitle', out: '副标题' },
+    { in: 'Last Updated', out: '最近更新' },
+    { in: 'Status', out: '状态' },
+    { in: 'Advanced', out: '高级选项' },
+    { in: 'Locked while grouped by Status', out: '按状态分组时已锁定排序' },
+    { in: 'Automatically pin conversations when you send a message. Unpin as needed to keep your Pinned list focused.', out: '发送消息时自动置顶当前对话。可按需取消置顶以保持置顶列表精简。' },
+    // v2.38.0 外观新增设置回归用例
+    { in: 'Seasonal touches', out: '节日氛围点缀' },
+    { in: 'Small holiday details through Jan 1', out: '在 1 月 1 日前展示节日细节装饰' },
   ];
 
   const menuJsText = asar.extractFile(paths.asarFile, 'dist/menu.js').toString('utf8');
   assert('原生菜单 dist/menu.js 已包含 Maximize 最大化映射', menuJsText.includes("'Maximize': '最大化'"));
+
+  let missedNodeSafe = true;
+  try {
+    translateNode({
+      nodeType: 3,
+      nodeValue: 'Untranslated Test Label',
+      parentElement: {
+        nodeType: 1,
+        tagName: 'SPAN',
+        closest: () => null,
+      },
+    });
+  } catch {
+    missedNodeSafe = false;
+  }
+  assert('运行期漏词捕获逻辑在沙箱中安全无异常', missedNodeSafe);
 
   let casesPassed = true;
   for (const tc of cases) {

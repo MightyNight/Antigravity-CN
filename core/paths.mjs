@@ -59,6 +59,9 @@ export function resolvePaths(dataDirArg) {
     reportFile: path.join(dataDir, 'untranslated_report.json'),
     configFile: path.join(dataDir, 'config.json'),
     stateFile: path.join(dataDir, 'state.json'),
+    userDictFile: path.join(dataDir, 'user-dictionary.json'),
+    userSkillPrefixesFile: path.join(dataDir, 'user-skill-prefixes.json'),
+    runtimeMissedFile: path.join(dataDir, 'runtime-missed.json'),
   };
 }
 

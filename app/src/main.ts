@@ -12,6 +12,8 @@ interface StatusData {
   needsReinject: boolean;
   autoCheckAndApply: boolean;
   showQuotaWidget?: boolean;
+  enableTranslation?: boolean;
+  collectMissedUi?: boolean;
   lastAutoSync?: {
     timestamp: string;
     action: string;
@@ -25,11 +27,21 @@ interface StatusData {
     untranslatedCount?: number;
     untranslatedList?: string[];
   } | null;
+  envHealth?: {
+    nodeVersion: string;
+    nodeOk: boolean;
+    asarExists: boolean;
+    hasBackup: boolean;
+    coreDictCount: number;
+    userDictCount: number;
+    userSkillCount: number;
+    runtimeMissedCount: number;
+  };
   scriptsDir: string;
   scriptsExist: boolean;
 }
 
-const app = new App({ name: 'Antigravity-CN', version: '2.1.1' }, {});
+const app = new App({ name: 'Antigravity-CN', version: '2.2.0' }, {});
 
 let currentStatus: StatusData | null = null;
 let isBusy = false;
@@ -44,10 +56,12 @@ function setLog(text: string, isError = false) {
 
 function setBusy(busy: boolean, label?: string) {
   isBusy = busy;
-  const buttons = document.querySelectorAll<HTMLButtonElement>('button.action-btn');
-  buttons.forEach((b) => (b.disabled = busy));
-  const toggle = $('auto-toggle') as HTMLInputElement;
-  if (toggle) toggle.disabled = busy;
+  document.querySelectorAll<HTMLButtonElement>('button.action-btn').forEach((b) => {
+    b.disabled = busy;
+  });
+  document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').forEach((c) => {
+    c.disabled = busy;
+  });
   const spinner = $('busy-indicator');
   if (spinner) {
     spinner.style.display = busy ? 'inline-flex' : 'none';
@@ -55,69 +69,88 @@ function setBusy(busy: boolean, label?: string) {
   }
 }
 
+function formatShortTime(iso: string) {
+  try {
+    return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
 function renderStatus(status: StatusData) {
   currentStatus = status;
 
   $('app-version').textContent = status.appVersion ? `v${status.appVersion}` : '未知版本';
-  $('stamp-version').textContent = status.stampedVersion ? `已注入基准: ${status.stampedVersion}` : '尚未记录注入标记';
 
   const badge = $('status-badge');
   const banner = $('restart-banner');
 
   if (!status.scriptsExist) {
-    badge.textContent = '⚠️ 未找到汉化脚本目录';
+    badge.textContent = '⚠️ 缺少引擎';
     badge.className = 'badge badge-danger';
   } else if (status.isInjected && !status.needsReinject) {
-    badge.textContent = '✅ 已汉化 (最新)';
-    badge.className = 'badge badge-success';
+    badge.textContent = status.enableTranslation === false ? '🌐 英文对照中' : '✅ 已汉化';
+    badge.className = status.enableTranslation === false ? 'badge badge-warning' : 'badge badge-success';
   } else if (status.isInjected && status.needsReinject) {
-    badge.textContent = '🔄 版本已更新 (建议重注)';
+    badge.textContent = '🔄 待重注';
     badge.className = 'badge badge-warning';
   } else {
-    badge.textContent = '🌐 当前为英文原版';
+    badge.textContent = '🌐 英文原版';
     badge.className = 'badge badge-warning';
   }
 
-  const toggle = $('auto-toggle') as HTMLInputElement;
-  toggle.checked = Boolean(status.autoCheckAndApply);
+  ($('auto-toggle') as HTMLInputElement).checked = Boolean(status.autoCheckAndApply);
+  ($('quota-toggle') as HTMLInputElement).checked = Boolean(status.showQuotaWidget);
+  ($('enable-i18n-toggle') as HTMLInputElement).checked = status.enableTranslation !== false;
+  ($('collect-missed-toggle') as HTMLInputElement).checked = status.collectMissedUi !== false;
 
-  const quotaToggle = $('quota-toggle') as HTMLInputElement;
-  if (quotaToggle) quotaToggle.checked = Boolean(status.showQuotaWidget);
-
-  if (status.lastAutoSync) {
-    $('auto-sync-info').textContent =
-      `最近自动检查 (${new Date(status.lastAutoSync.timestamp).toLocaleString()}): ${status.lastAutoSync.message}`;
-  } else {
-    $('auto-sync-info').textContent = '尚未执行过自动检查';
-  }
-
-  // Render untranslated report
   const report = status.untranslatedReport;
-  const reportBox = $('report-summary');
-  const listEl = $('untranslated-list');
-  const copyPromptBtn = $('btn-copy-prompt');
+  const untranslatedCount = report?.untranslatedCount ?? 0;
 
-  if (report && typeof report.untranslatedCount === 'number') {
-    reportBox.textContent = `最近扫描: 候选 ${report.totalCandidates ?? 0} 项 · 已汉化 ${report.translatedCount ?? 0} 项 · 未汉化 ${report.untranslatedCount} 项`;
-    listEl.innerHTML = '';
-    if (report.untranslatedCount > 0 && Array.isArray(report.untranslatedList)) {
-      copyPromptBtn.style.display = 'inline-flex';
-      report.untranslatedList.slice(0, 20).forEach((item) => {
-        const li = document.createElement('li');
-        li.textContent = item;
-        listEl.appendChild(li);
-      });
+  const healthEl = $('env-health-text');
+  if (healthEl && status.envHealth) {
+    const h = status.envHealth;
+    const nodeLabel = h.nodeOk ? `Node ${h.nodeVersion} ✅` : `Node ${h.nodeVersion} ⚠️(需>=18)`;
+    const userInc = h.userDictCount + h.userSkillCount;
+    const scanLabel =
+      report && typeof report.totalCandidates === 'number'
+        ? untranslatedCount === 0
+          ? `已扫描 ${report.translatedCount ?? 0}/${report.totalCandidates} (0 漏词)`
+          : `待补译 ${untranslatedCount} 项`
+        : `待补译 ${h.runtimeMissedCount} 项`;
+    healthEl.textContent = `${nodeLabel} · 核心 ${h.coreDictCount} + 增量 ${userInc} 条 · ${scanLabel}`;
+  }
+
+  const syncEl = $('auto-sync-info');
+  if (syncEl) {
+    if (status.lastAutoSync) {
+      const t = formatShortTime(status.lastAutoSync.timestamp);
+      const shortAct =
+        status.lastAutoSync.action === 'up_to_date'
+          ? '已最新'
+          : status.lastAutoSync.action === 'reinjected'
+            ? '已自动重注'
+            : '异常';
+      syncEl.textContent = t ? `(${t} ${shortAct})` : `(${shortAct})`;
     } else {
-      copyPromptBtn.style.display = 'none';
-      const li = document.createElement('li');
-      li.className = 'empty-ok';
-      li.textContent = '🎉 当前版本所有已扫描词条均已 100% 汉化';
-      listEl.appendChild(li);
+      syncEl.textContent = '';
     }
-  } else {
-    reportBox.textContent = '暂无增量扫描报告';
+  }
+
+  const untranslatedCard = $('untranslated-card');
+  const listEl = $('untranslated-list');
+  if (report && untranslatedCount > 0 && Array.isArray(report.untranslatedList)) {
+    untranslatedCard.style.display = 'block';
+    $('report-summary').textContent = `发现 ${untranslatedCount} 项未汉化，点击「🚀 一键应用汉化」自动 0 Token 补译`;
     listEl.innerHTML = '';
-    copyPromptBtn.style.display = 'none';
+    report.untranslatedList.slice(0, 20).forEach((item) => {
+      const li = document.createElement('li');
+      li.textContent = item;
+      listEl.appendChild(li);
+    });
+  } else {
+    untranslatedCard.style.display = 'none';
+    listEl.innerHTML = '';
   }
 
   if (status.lastAutoSync?.action === 'reinjected') {
@@ -154,17 +187,35 @@ function bindEvents() {
     const checked = (e.target as HTMLInputElement).checked;
     const sc = await callServer('set_config', { autoCheckAndApply: checked }, '正在保存设置...');
     if (sc && checked) {
-      await callServer('auto_sync_now', {}, '正在执行自动检查与覆盖应用...');
+      await callServer('auto_sync_now', {}, '正在检查版本并同步...');
     }
   });
 
   $('quota-toggle').addEventListener('change', async (e) => {
     const checked = (e.target as HTMLInputElement).checked;
-    await callServer('set_config', { showQuotaWidget: checked }, '正在应用左侧栏额度显示配置...');
+    await callServer('set_config', { showQuotaWidget: checked }, '正在应用额度条设置...');
+  });
+
+  $('enable-i18n-toggle').addEventListener('change', async (e) => {
+    const checked = (e.target as HTMLInputElement).checked;
+    await callServer('set_config', { enableTranslation: checked }, '正在切换中/英文模式...');
+  });
+
+  $('collect-missed-toggle').addEventListener('change', async (e) => {
+    const checked = (e.target as HTMLInputElement).checked;
+    await callServer('set_config', { collectMissedUi: checked }, '正在保存漏词捕获设置...');
   });
 
   $('btn-apply').addEventListener('click', () =>
-    callServer('apply_translation', {}, '正在解包并应用最新汉化补丁...')
+    callServer('apply_translation', {}, '正在自检漏词、0 Token 补译并注入...')
+  );
+
+  $('btn-sync-cloud').addEventListener('click', () =>
+    callServer('sync_cloud_dict', {}, '正在同步云端词库...')
+  );
+
+  $('btn-clear-user-dict').addEventListener('click', () =>
+    callServer('clear_user_cache', { scope: 'user-dict' }, '正在清理增量缓存...')
   );
 
   const wireRestartConfirmation = (btnId: string, defaultLabel: string) => {
@@ -175,8 +226,8 @@ function bindEvents() {
     btn.addEventListener('click', async () => {
       if (!armed) {
         armed = true;
-        btn.textContent = '⚠️ 确认立即重启？(再次点击)';
-        setLog('请确认：重启将关闭所有当前打开的 Antigravity 窗口并在约 2 秒后自动重新启动。如有未保存任务请先保存，否则在 5 秒内再次点击按钮确认重启。');
+        btn.textContent = '⚠️ 确认重启？';
+        setLog('请确认：重启将关闭所有 Antigravity 窗口并在 2 秒后自动重开。请在 5 秒内再次点击按钮确认。');
         timer = setTimeout(() => {
           armed = false;
           btn.textContent = defaultLabel;
@@ -186,22 +237,21 @@ function bindEvents() {
       if (timer) clearTimeout(timer);
       armed = false;
       btn.textContent = defaultLabel;
-      await callServer('restart_app', {}, '正在安排重启 Antigravity...');
+      await callServer('restart_app', {}, '正在安排重启...');
     });
   };
-  wireRestartConfirmation('btn-restart', '🔄 重启 Antigravity');
-  wireRestartConfirmation('btn-banner-restart', '🔄 立即重启生效');
+  wireRestartConfirmation('btn-restart', '🔄 重启生效');
 
   $('btn-scan').addEventListener('click', () =>
-    callServer('scan_updates', {}, '正在扫描新版本未汉化词条...')
+    callServer('scan_updates', {}, '正在扫描漏词...')
   );
 
   $('btn-review').addEventListener('click', () =>
-    callServer('run_review', {}, '正在运行全量对抗性审查...')
+    callServer('run_review', {}, '正在运行对抗审查...')
   );
 
   $('btn-restore').addEventListener('click', () =>
-    callServer('restore_english', {}, '正在还原官方纯净英文版...')
+    callServer('restore_english', {}, '正在还原官方英文版...')
   );
 
   $('btn-refresh').addEventListener('click', () =>
@@ -212,16 +262,16 @@ function bindEvents() {
     const prompt = '汉化antigravity，请检查 .data/untranslated_report.json 中的新增未翻译词条，补全翻译并应用。';
     try {
       await navigator.clipboard.writeText(prompt);
-      setLog('已复制增量翻译指令到剪贴板，可在任意新对话中直接粘贴发送：\n' + prompt);
+      setLog('已复制 AI 精修指令到剪贴板：\n' + prompt);
     } catch {
-      setLog('请手动复制以下指令并在新对话中发送：\n' + prompt);
+      setLog('请手动复制以下指令：\n' + prompt);
     }
   });
 }
 
 // Register handlers BEFORE connect()
 app.ontoolinput = () => {
-  setBusy(true, '正在加载状态...');
+  setBusy(true, '正在加载...');
 };
 
 app.ontoolresult = (result) => {
@@ -247,9 +297,8 @@ async function main() {
   if (ctx?.theme) applyDocumentTheme(ctx.theme);
   if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
 
-  // Fetch initial status if not already delivered by ontoolresult
   if (!currentStatus) {
-    await callServer('get_status', {}, '正在读取客户端状态...');
+    await callServer('get_status', {}, '正在读取状态...');
   }
 }
 

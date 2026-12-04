@@ -66,6 +66,132 @@
     const hasLatinRe = /[a-zA-Z]/;
     const whitespaceRe = /\s+/g;
 
+    const ENABLE_TRANSLATION_DEFAULT = /*__ENABLE_TRANSLATION__*/true;
+    const COLLECT_MISSED_UI_DEFAULT = /*__COLLECT_MISSED_UI__*/true;
+    const SHOW_QUOTA_WIDGET_DEFAULT = /*__SHOW_QUOTA_WIDGET__*/false;
+
+    let cachedCfg = null;
+    let cachedCfgAt = 0;
+
+    function getPluginDataDir() {
+        try {
+            if (typeof require !== 'function') return null;
+            const pathMod = require('path');
+            const osMod = require('os');
+            const home = (typeof process !== 'undefined' && process.env && (process.env.USERPROFILE || process.env.HOME)) || osMod.homedir();
+            return pathMod.join(home, '.gemini', 'config', 'plugins', 'Antigravity-CN', '.data');
+        } catch {
+            return null;
+        }
+    }
+
+    function readPluginConfig() {
+        const now = Date.now();
+        if (cachedCfg && now - cachedCfgAt < 2000) return cachedCfg;
+        cachedCfgAt = now;
+        try {
+            if (typeof require === 'function') {
+                const fsMod = require('fs');
+                const pathMod = require('path');
+                const dataDir = getPluginDataDir();
+                if (dataDir) {
+                    const cfgPath = pathMod.join(dataDir, 'config.json');
+                    if (fsMod.existsSync(cfgPath)) {
+                        cachedCfg = JSON.parse(fsMod.readFileSync(cfgPath, 'utf8'));
+                        return cachedCfg;
+                    }
+                }
+            }
+        } catch {}
+        cachedCfg = {};
+        return cachedCfg;
+    }
+
+    function isTranslationEnabled() {
+        const cfg = readPluginConfig();
+        return typeof cfg.enableTranslation === 'boolean' ? cfg.enableTranslation : ENABLE_TRANSLATION_DEFAULT;
+    }
+
+    function isCollectMissedEnabled() {
+        const cfg = readPluginConfig();
+        return typeof cfg.collectMissedUi === 'boolean' ? cfg.collectMissedUi : COLLECT_MISSED_UI_DEFAULT;
+    }
+
+    const UI_CHROME_SELECTOR = '[role="menu"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="listbox"], [role="option"], [role="dialog"], [role="alertdialog"], [role="tooltip"], [role="tab"], [role="tablist"], [role="switch"], [data-testid*="customize"], [data-testid*="filter"], [data-testid*="setting"]';
+    const CONVERSATION_ROW_SELECTOR = '[data-testid="conversation-item"], [data-testid="conversation-title"], [data-testid="settings-nav-item-Account"]';
+    const missedBuffer = new Set();
+    let missedFlushTimer = null;
+
+    function isSafeRuntimeUiCandidate(trimmed) {
+        if (!trimmed || trimmed.length < 2 || trimmed.length > 120) return false;
+        if (!/^[A-Z]/.test(trimmed)) return false;
+        if (!/[a-z]/.test(trimmed)) return false;
+        if (/[\u4e00-\u9fa5]/.test(trimmed)) return false;
+        if (/https?:\/\/|:\/\/|@|\/|\\|\{|\}|\[|\]|<|>|=|;|`/.test(trimmed)) return false;
+        if (/\.(js|ts|tsx|jsx|json|md|css|html|exe|bat|ps1|sh|py|png|jpg|svg)$/i.test(trimmed)) return false;
+        if (/^(?:Ctrl|Alt|Cmd|Shift|Meta)\+/i.test(trimmed)) return false;
+        if (/^(?:Google Sans|Inter|Roboto|Consolas|Menlo|Cascadia Code|JetBrains Mono|SF Pro)(?:\s+Mono)?$/i.test(trimmed)) return false;
+        if (trimmed.split(/\s+/).length > 18) return false;
+        return true;
+    }
+
+    function isInsideUiChrome(elem) {
+        if (!elem || !elem.closest) return false;
+        if (elem.closest(UI_CHROME_SELECTOR)) return true;
+        if (typeof document !== 'undefined' && document.querySelector) {
+            const settingsSidebar = document.querySelector('[data-testid="settings-sidebar"]');
+            if (settingsSidebar) {
+                const modalRoot = settingsSidebar.parentElement && settingsSidebar.parentElement.parentElement;
+                if (modalRoot && modalRoot.contains && modalRoot.contains(elem)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    function flushMissedUiBuffer() {
+        missedFlushTimer = null;
+        if (missedBuffer.size === 0 || typeof require !== 'function') return;
+        try {
+            const fsMod = require('fs');
+            const pathMod = require('path');
+            const dataDir = getPluginDataDir();
+            if (!dataDir) return;
+            fsMod.mkdirSync(dataDir, { recursive: true });
+            const missedPath = pathMod.join(dataDir, 'runtime-missed.json');
+            let existing = [];
+            if (fsMod.existsSync(missedPath)) {
+                try {
+                    const parsed = JSON.parse(fsMod.readFileSync(missedPath, 'utf8'));
+                    if (Array.isArray(parsed)) existing = parsed;
+                } catch {}
+            }
+            const merged = new Set(existing);
+            for (const item of missedBuffer) {
+                if (merged.size >= 150) break;
+                merged.add(item);
+            }
+            fsMod.writeFileSync(missedPath, JSON.stringify(Array.from(merged), null, 2), 'utf8');
+        } catch {}
+    }
+
+    function recordMissedUiText(elem, rawText) {
+        try {
+            if (typeof require !== 'function' || !elem || !elem.closest || !isCollectMissedEnabled()) return;
+            if (missedBuffer.size >= 150) return;
+            const trimmed = String(rawText || '').trim().replace(whitespaceRe, ' ');
+            if (!isSafeRuntimeUiCandidate(trimmed)) return;
+            if (!isInsideUiChrome(elem)) return;
+            if (isProtectedContainer(elem) || elem.closest(CONVERSATION_ROW_SELECTOR)) return;
+            if (missedBuffer.has(trimmed)) return;
+            missedBuffer.add(trimmed);
+            if (!missedFlushTimer && typeof setTimeout === 'function') {
+                missedFlushTimer = setTimeout(flushMissedUiBuffer, 5000);
+            }
+        } catch {}
+    }
+
     let isTranslating = false;
     // WeakMap 存储每个节点最近一次翻译后的文本值，解决 React 复用文本节点更新内容时不触发再次翻译的问题
     const translatedNodeValues = new WeakMap();
@@ -220,7 +346,7 @@
     }
 
     function translateNode(node) {
-        if (!node) return;
+        if (!node || !isTranslationEnabled()) return;
 
         // 文本节点
         if (node.nodeType === 3) {
@@ -239,6 +365,8 @@
                     } finally {
                         isTranslating = false;
                     }
+                } else if (node.parentElement) {
+                    recordMissedUiText(node.parentElement, val);
                 }
             }
             return;
@@ -270,7 +398,7 @@
 
     // 核心变动监听器（带 isTranslating 互斥锁与 characterData 保护）
     const observer = new MutationObserver((mutations) => {
-        if (isTranslating) return;
+        if (isTranslating || !isTranslationEnabled()) return;
         for (let i = 0; i < mutations.length; i++) {
             const m = mutations[i];
             if (m.type === 'childList') {
@@ -293,6 +421,8 @@
                         } finally {
                             isTranslating = false;
                         }
+                    } else if (target.parentElement) {
+                        recordMissedUiText(target.parentElement, val);
                     }
                 }
             }
@@ -302,23 +432,9 @@
     // ========================================================
     // 左侧栏底部双行额度进度条 (Antigravity-CN Quota Widget)
     // ========================================================
-    const SHOW_QUOTA_WIDGET_DEFAULT = /*__SHOW_QUOTA_WIDGET__*/false;
-
     function isQuotaWidgetEnabled() {
-        try {
-            if (typeof require === 'function') {
-                const fsMod = require('fs');
-                const pathMod = require('path');
-                const osMod = require('os');
-                const home = (typeof process !== 'undefined' && process.env && (process.env.USERPROFILE || process.env.HOME)) || osMod.homedir();
-                const cfgPath = pathMod.join(home, '.gemini', 'config', 'plugins', 'Antigravity-CN', '.data', 'config.json');
-                if (fsMod.existsSync(cfgPath)) {
-                    const cfg = JSON.parse(fsMod.readFileSync(cfgPath, 'utf8'));
-                    if (typeof cfg.showQuotaWidget === 'boolean') return cfg.showQuotaWidget;
-                }
-            }
-        } catch {}
-        return SHOW_QUOTA_WIDGET_DEFAULT;
+        const cfg = readPluginConfig();
+        return typeof cfg.showQuotaWidget === 'boolean' ? cfg.showQuotaWidget : SHOW_QUOTA_WIDGET_DEFAULT;
     }
 
     function formatResetCountdown(resetTimeIso) {

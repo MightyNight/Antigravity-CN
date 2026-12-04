@@ -16,43 +16,67 @@ Bundles an **MCP App sidebar control center + `SessionStart` hook + native Skill
 Google Antigravity's English-only Settings (permission presets, Orchestrator models, shortcuts, browser rules, and workspace policies) can slow down fine-grained configuration for Chinese users. What started as a simple patch script quickly ran into real-world hurdles: **silent client updates wiping translations, aggressive replacements breaking SSE chat streams, and React split text nodes slipping past static dictionaries**.
 
 Unlike one-off regex patchers, **Antigravity-CN** packages those lessons into a complete native **Antigravity Plugin**:
-- Strictly isolates chat messages, code blocks, editors, and terminals, backed by a **26-test adversarial review suite** and **SHA-256 lossless restoration**;
+- Strictly isolates chat messages, code blocks, editors, and terminals, backed by a **27-test adversarial review suite** and **SHA-256 lossless restoration**;
 - Combines an **MCP App sidebar panel + `SessionStart` hook** to detect official updates and re-apply patches automatically, alongside a **0-Token dual-row quota progress bar** (Gemini / Claude) above Settings;
-- Pairs a live frontend bundle scanner (`/main.js`) with the bundled `antigravity-cn` Skill so localization evolves smoothly with every Antigravity release.
+- Pairs a live frontend bundle scanner (`/main.js`) with the bundled `antigravity-cn` Skill so localization evolves smoothly with every Antigravity release (verified on **Antigravity v2.38.0**).
+
+---
+
+## 📸 Preview
+
+**Control Center & Dual-Row Sidebar Quota Widget (0 Token)**
+![Antigravity-CN Control Center and Sidebar Quota Widget](docs/images/control-panel-overview.png)
+
+**Localized Settings View**
+![Antigravity Localized Settings View](docs/images/settings-localized.jpg)
 
 ---
 
 ## ✨ Key Features
 
-- **Left Sidebar「Antigravity-CN」Control Center**: One-click localization, incremental English scanner, two-step confirmed safe app restart, and one-click restore to official English.
-- **Auto-Sync on Client Updates**: When enabled, automatically checks on `SessionStart` or panel open whether an Antigravity update overwrote `app.asar`, re-injects the dictionary, and scans for new untranslated strings.
+- **Left Sidebar「Antigravity-CN」Control Center**: One-click self-check + auto-translate + inject, non-destructive EN/ZH toggle, cloud dictionary sync, two-step confirmed safe app restart, and one-click restore to official English.
+- **Two-Layer On-Demand Dynamic Dictionary (0 Token Auto-Translate)**: Keeps `core/dictionary.json` lean and curated; clicking **「🚀 一键应用汉化」** scans installed plugins/`SKILL.md` and safely captured runtime UI misses, auto-translates them at 0 Token cost into `.data/user-dictionary.json`, and injects immediately.
+- **Auto-Sync on Client Updates**: When enabled, automatically checks on `SessionStart` or panel open whether an Antigravity update overwrote `app.asar`, re-injects the dictionary, and auto-translates any new strings.
 - **Dual-Row Quota Progress Bar**: Displays live remaining percentage and reset countdown for both **Gemini** and **Claude** right above the sidebar Settings button (reads local status RPC directly, 0 Token cost, manual `↻` refresh).
-- **Safe & Lossless**: `WeakMap`-tracked React node updates, `26/26` adversarial test checks, and exact SHA-256 restore against the current version's `app.asar.bak`.
-- **Native Skill Integration**: Send **`汉化antigravity`** in any conversation to trigger the bundled `antigravity-cn` Skill for AI-assisted incremental dictionary updates.
+- **Safe & Lossless**: `WeakMap`-tracked React node updates, `27/27` adversarial test checks, and exact SHA-256 restore against the current version's `app.asar.bak`.
+- **Native Skill Integration**: Send **`汉化antigravity`** in any conversation to trigger the bundled `antigravity-cn` Skill for AI-assisted dictionary refinement.
 
 ---
 
 ## 📦 Installation
 
-> **Prerequisites**: [Node.js](https://nodejs.org/) (`>= 18`) and Google Antigravity Desktop installed.
+> **Zero-Barrier Setup**: Installers include **automatic Node.js 22 LTS detection & installation** (via `winget` or `npmmirror` `.msi` on Windows, `brew` on macOS).
+
+> 🤖 **AI-Assisted Install (Recommended)**: Copy and send this prompt to Antigravity or any coding agent:  
+> `Clone https://github.com/MightyNight/Antigravity-CN.git to ~/.gemini/config/plugins/Antigravity-CN, run npm install && node core/inject.mjs to install and localize Antigravity.`
 
 ### Method 1: One-Line Online Install (Recommended)
 
 **Windows (PowerShell):**
 ```powershell
+# CDN mirror (fast in China)
+irm https://fastly.jsdelivr.net/gh/MightyNight/Antigravity-CN@main/install.ps1 | iex
+
+# Direct GitHub Raw
 irm https://raw.githubusercontent.com/MightyNight/Antigravity-CN/main/install.ps1 | iex
 ```
 
 **macOS / Linux (Terminal):**
 ```bash
+# CDN mirror
+curl -fsSL https://fastly.jsdelivr.net/gh/MightyNight/Antigravity-CN@main/install.sh | bash
+
+# Direct GitHub Raw
 curl -fsSL https://raw.githubusercontent.com/MightyNight/Antigravity-CN/main/install.sh | bash
 ```
 
 ### Method 2: Portable Release Package (No CLI Needed)
 
-1. Download `Antigravity-CN-v2.1.1.zip` from [**Latest Releases**](https://github.com/MightyNight/Antigravity-CN/releases/latest);
-2. Extract the archive and double-click **`一键安装.bat`** (automatically installs the plugin, dependencies, and initial patch);
+1. Download `Antigravity-CN-v2.2.0.zip` from [**Latest Releases**](https://github.com/MightyNight/Antigravity-CN/releases/latest);
+2. Extract the archive and double-click **`一键安装.bat`** (auto-installs Node.js if missing, installs dependencies, and applies the initial patch);
 3. **Fully quit and restart Antigravity** (on Windows, right-click the system tray icon to quit first).
+
+> 🍎 **macOS Note**: Because `app.asar` is patched on disk, if macOS reports a signature change or keychain prompt, run `codesign --force --deep --sign - /Applications/Antigravity.app` before relaunching.
 
 ### Method 3: Manual Git Clone
 
@@ -81,7 +105,7 @@ npm run inject
 ```bash
 npm run inject   # Unpack and inject localization into app.asar
 npm run scan     # Scan native files, SKILL.md, plugin.json, and live /main.js
-npm run review   # Run all 26 adversarial tests (including SHA-256 round-trip)
+npm run review   # Run all 27 adversarial tests (including SHA-256 round-trip)
 npm run restore  # Restore official unpatched English app.asar
 ```
 

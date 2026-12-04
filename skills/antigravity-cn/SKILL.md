@@ -14,9 +14,10 @@ description: >-
 
 ## 核心路径与资产（100% 插件自包含）
 - 插件根目录: `~/.gemini/config/plugins/Antigravity-CN`
-- 词典数据: `core/dictionary.json`、`core/skill-prefixes.json`
-- 运行时引擎: `core/runtime-engine.js`
-- 增量检测: `node core/scan.mjs`（报告输出至 `.data/untranslated_report.json`）
+- 词典数据: `core/dictionary.json`、`core/skill-prefixes.json`（精选核心）与 `.data/user-dictionary.json`、`.data/user-skill-prefixes.json`（按需增量）
+- 运行时引擎: `core/runtime-engine.js`（含运行期漏词精准捕获至 `.data/runtime-missed.json`）
+- 增量检测: `node core/scan.mjs`（报告输出至 `.data/untranslated_report.json`，追加 `--deep` 可扫描实时 `/main.js`）
+- 0 Token 自动补译 & 云端词库同步: `node core/auto-translate.mjs` / `node core/auto-translate.mjs --sync-cloud`
 - 汉化打包: `node core/inject.mjs`
 - 对抗审查: `node core/review.mjs`
 - 无损还原: `node core/restore.mjs`

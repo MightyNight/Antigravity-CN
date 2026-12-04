@@ -16,6 +16,7 @@ import {
   runScript,
   autoSyncIfNeeded,
   scheduleRestart,
+  clearIncrementalData,
 } from './i18n-core.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -32,7 +33,7 @@ const panelHtmlPath = path.join(rootDir, 'app', 'dist', 'panel.html');
 
 const server = new McpServer({
   name: 'Antigravity-CN',
-  version: '2.1.1',
+  version: '2.2.0',
 });
 
 registerAppResource(
@@ -112,18 +113,22 @@ registerAppTool(
   'set_config',
   {
     title: '保存插件配置',
-    description: '设置自动更新覆盖与左侧栏底部额度显示开关。',
+    description: '设置自动更新覆盖、左侧栏底部额度显示、免还原中英切换与运行期漏词捕获开关。',
     inputSchema: {
       autoCheckAndApply: z.boolean().optional(),
       showQuotaWidget: z.boolean().optional(),
+      enableTranslation: z.boolean().optional(),
+      collectMissedUi: z.boolean().optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
   },
-  async ({ autoCheckAndApply, showQuotaWidget }) => {
+  async ({ autoCheckAndApply, showQuotaWidget, enableTranslation, collectMissedUi }) => {
     const { dataDir } = resolvePaths(dataDirArg);
     const patch = {};
     if (typeof autoCheckAndApply === 'boolean') patch.autoCheckAndApply = autoCheckAndApply;
     if (typeof showQuotaWidget === 'boolean') patch.showQuotaWidget = showQuotaWidget;
+    if (typeof enableTranslation === 'boolean') patch.enableTranslation = enableTranslation;
+    if (typeof collectMissedUi === 'boolean') patch.collectMissedUi = collectMissedUi;
     writeConfig(dataDir, patch);
 
     let status = getStatus(dataDirArg);
@@ -134,13 +139,21 @@ registerAppTool(
     }
     if (typeof showQuotaWidget === 'boolean') {
       logs.push(`已${showQuotaWidget ? '开启' : '关闭'}「左侧栏底部额度显示（双行进度条）」。`);
-      if (status.isInjected) {
-        const res = runScript('inject.mjs', dataDirArg);
-        status = getStatus(dataDirArg);
-        if (res.ok) {
-          restartRequired = true;
-          logs.push('已将最新开关配置同步写入 app.asar（若侧边栏未立即变化，点击重启即可生效）。');
-        }
+    }
+    if (typeof enableTranslation === 'boolean') {
+      logs.push(`已${enableTranslation ? '启用' : '暂停'}「中文界面翻译（免还原切换中/英文）」，刷新窗口（Ctrl+R）或重启即可切换。`);
+    }
+    if (typeof collectMissedUi === 'boolean') {
+      logs.push(`已${collectMissedUi ? '开启' : '关闭'}「运行期漏词精准捕获（随用随补）」。`);
+    }
+    if (
+      status.isInjected &&
+      (typeof showQuotaWidget === 'boolean' || typeof enableTranslation === 'boolean' || typeof collectMissedUi === 'boolean')
+    ) {
+      const res = runScript('inject.mjs', dataDirArg);
+      status = getStatus(dataDirArg);
+      if (res.ok) {
+        restartRequired = true;
       }
     }
 
@@ -159,21 +172,55 @@ registerAppTool(
   server,
   'apply_translation',
   {
-    title: '应用汉化补丁',
-    description: '执行 inject_translation.js 将最新中文词库注入 app.asar。',
+    title: '一键自检补译并应用汉化',
+    description: '自检新版本与插件/技能漏词，自动完成 0 Token 补译写入按需词库并注入 app.asar。',
     inputSchema: {},
     _meta: { ui: { visibility: ['app'] } },
   },
   async () => {
-    const res = runScript('inject.mjs', dataDirArg);
-    const status = getStatus(dataDirArg);
+    const logs = [];
+    const scanBefore = runScript('scan.mjs', dataDirArg);
+    let status = getStatus(dataDirArg);
+    const missingBefore = status.untranslatedReport?.untranslatedCount ?? 0;
+
+    if (missingBefore > 0) {
+      logs.push(`=== [1/4] 检测到 ${missingBefore} 条未汉化内容，正在执行 0 Token 自动补译 ===`);
+      const trRes = runScript('auto-translate.mjs', dataDirArg);
+      logs.push(trRes.output || '自动补译完成。');
+    } else {
+      logs.push('=== [1/4] 自检完成：当前无新增未翻译词条 ===');
+    }
+
+    logs.push('\n=== [2/4] 正在注入最新核心 + 按需增量词库到 app.asar ===');
+    const injectRes = runScript('inject.mjs', dataDirArg);
+    logs.push(injectRes.output);
+
+    if (!injectRes.ok) {
+      status = getStatus(dataDirArg);
+      return {
+        isError: true,
+        content: [{ type: 'text', text: logs.join('\n') }],
+        structuredContent: {
+          status,
+          restartRequired: false,
+          log: logs.join('\n'),
+        },
+      };
+    }
+
+    logs.push('\n=== [3/4] 正在刷新复检报告 ===');
+    const scanAfter = runScript('scan.mjs', dataDirArg);
+    status = getStatus(dataDirArg);
+    const missingAfter = status.untranslatedReport?.untranslatedCount ?? 0;
+    logs.push(`复检完成：剩余未翻译 ${missingAfter} 项（可点击「🔄 重启 Antigravity」立即生效）。`);
+
     return {
-      isError: !res.ok,
-      content: [{ type: 'text', text: res.output }],
+      isError: false,
+      content: [{ type: 'text', text: logs.join('\n') }],
       structuredContent: {
         status,
-        restartRequired: res.ok,
-        log: res.output,
+        restartRequired: true,
+        log: logs.join('\n'),
       },
     };
   }
@@ -267,6 +314,66 @@ registerAppTool(
         status: syncRes.status,
         restartRequired: Boolean(syncRes.restartRequired),
         log: syncRes.log,
+      },
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'sync_cloud_dict',
+  {
+    title: '同步云端最新词库',
+    description: '从 jsDelivr CDN / GitHub 拉取最新精选核心词库，并自动清理已收录的用户按需重复项（0 Token）。',
+    inputSchema: {},
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async () => {
+    const syncRes = runScript('auto-translate.mjs', dataDirArg, ['--sync-cloud']);
+    const logs = [syncRes.output];
+    let restartRequired = false;
+    let status = getStatus(dataDirArg);
+    if (syncRes.ok && status.isInjected) {
+      const injectRes = runScript('inject.mjs', dataDirArg);
+      runScript('scan.mjs', dataDirArg);
+      status = getStatus(dataDirArg);
+      if (injectRes.ok) {
+        restartRequired = true;
+        logs.push('已自动将最新云端词库重注到 app.asar，重启 Antigravity 后生效。');
+      }
+    }
+    return {
+      isError: !syncRes.ok,
+      content: [{ type: 'text', text: logs.join('\n') }],
+      structuredContent: {
+        status,
+        restartRequired,
+        log: logs.join('\n'),
+      },
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'clear_user_cache',
+  {
+    title: '清理按需增量缓存',
+    description: '清理本地运行期漏词捕获缓存或用户按需增量词库。',
+    inputSchema: {
+      scope: z.enum(['missed', 'user-dict']),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async ({ scope }) => {
+    const res = clearIncrementalData(dataDirArg, scope);
+    const status = getStatus(dataDirArg);
+    return {
+      isError: false,
+      content: [{ type: 'text', text: res.output }],
+      structuredContent: {
+        status,
+        log: res.output,
       },
     };
   }

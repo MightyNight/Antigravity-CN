@@ -6,15 +6,27 @@ echo "   Antigravity-CN 一键在线安装脚本 (macOS / Linux)"
 echo "   Repo: https://github.com/MightyNight/Antigravity-CN"
 echo "========================================================"
 
-if ! command -v node >/dev/null 2>&1; then
-  echo "[错误] 未检测到 Node.js，请先安装 Node.js >= 18。"
+install_node_prompt() {
+  echo "[提示] 未检测到可用的 Node.js (>= 18)。"
+  if command -v brew >/dev/null 2>&1; then
+    read -r -p "检测到 Homebrew，是否立即运行 'brew install node'？[Y/n] " ans || ans="n"
+    if [[ -z "$ans" || "$ans" =~ ^[Yy]$ ]]; then
+      brew install node
+      return 0
+    fi
+  fi
+  echo "[错误] 请先安装 Node.js >= 18 后重试（推荐: https://nodejs.org/ 或 nvm / brew install node）。"
   exit 1
+}
+
+if ! command -v node >/dev/null 2>&1; then
+  install_node_prompt
 fi
 
 NODE_MAJOR=$(node -p "parseInt(process.versions.node.split('.')[0], 10)")
 if [ "$NODE_MAJOR" -lt 18 ]; then
   echo "[错误] 需要 Node.js >= 18，当前版本为 $(node -v)"
-  exit 1
+  install_node_prompt
 fi
 echo "[1/4] Node.js 检测通过: $(node -v)"
 
@@ -42,7 +54,10 @@ fi
 
 echo "[3/4] 正在安装插件依赖..."
 cd "$TARGET_DIR"
-npm install --no-audit --no-fund
+if ! npm install --no-audit --no-fund; then
+  echo "[提示] 默认源较慢，切换 npmmirror 国内镜像重试..."
+  npm install --no-audit --no-fund --registry=https://registry.npmmirror.com
+fi
 if [ ! -f "app/dist/panel.html" ]; then
   npm run build
 fi
