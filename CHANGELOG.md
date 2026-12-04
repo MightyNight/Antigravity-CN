@@ -1,5 +1,12 @@
 # 更新日志 (Changelog)
 
+## v2.2.1 (2026-12-04)
+
+### 🐛 问题修复与引擎加固
+- **补全 `Cloud` 与 12 类动态模板汉化**：补齐 `Cloud`、`Network Permissions`、`Cloud/Remote` 权限系列共 17 条词条（总计 1,355 条），并在 `core/runtime-engine.js` 新增动态模板匹配，彻底解决 `Controls permissions for cloud conversations.` 等拼接句漏翻问题。
+- **打通 Electron 沙箱跨进程 IPC 桥接**：在 `core/inject.mjs` 向主进程 `dist/ipcHandlers.js` 注入幂等 IPC 通道（`agy-cn:get-config-sync` / `agy-cn:record-missed`），修复沙箱 `preload.js` 无法直接读写配置与 `.data/runtime-missed.json` 的问题，使运行期漏词精准捕获与免还原中英切换在沙箱内稳定生效。
+- **对抗性审查与文档升级**：新增 `Cloud`、动态模板与主进程 IPC 桥接回归校验（全量 **28/28 项通过**）；中英 README 替换为脱敏后的 3K/2K 无损 WebP 实机预览图。
+
 ## v2.2.0 (2026-12-04)
 
 ### ✨ 核心升级与精准优化
