@@ -1395,5 +1395,18 @@
   "Change…": "更改…",
   "Show in Sidebar": "在侧边栏中显示",
   "Terminal: Select All": "终端：全选",
-  "Build With Google plugins": "Google 官方开发插件"
+  "Build With Google plugins": "Google 官方开发插件",
+  "Model": "模型",
+  "New": "新",
+  "Low": "低",
+  "Medium": "中",
+  "High": "高",
+  "Extra": "极高",
+  "Max": "最高",
+  "Minimal": "极低",
+  "Customize": "自定义",
+  "For your hardest, long-horizon tasks": "适用于最复杂、长周期的深度任务",
+  "For speed and efficiency in execution tasks": "适用于追求速度与效率的执行类任务",
+  "Offloads routine steps to a faster executor. Same quality, fewer tokens used.": "将常规步骤分流给更快的执行模型：同等质量，更省 Token。",
+  "Controls how much time and quota the model spends reasoning before responding. Higher effort improves accuracy on hard problems, at the cost of slower responses and higher quota use.": "控制模型在作答前用于深度推理的时间与配额。提高思考深度可增强复杂问题的准确率，但响应会更慢且消耗更多配额。"
 }

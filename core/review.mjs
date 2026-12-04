@@ -312,6 +312,14 @@ this.parseQuotaData = parseQuotaDataFunc;
     { in: 'Higher limits on AI Ultra', out: 'AI Ultra 享有更高额度上限' },
     { in: 'Resets in 4h 56m', out: '将在 4 小时 56 分钟后重置' },
     { in: 'Resets in 4d', out: '将在 4 天后重置' },
+    { in: 'Model', out: '模型' },
+    { in: 'Low', out: '低' },
+    { in: 'Medium', out: '中' },
+    { in: 'High', out: '高' },
+    { in: 'For your hardest, long-horizon tasks', out: '适用于最复杂、长周期的深度任务' },
+    { in: 'For speed and efficiency in execution tasks', out: '适用于追求速度与效率的执行类任务' },
+    { in: 'Offloads routine steps to a faster executor. Same quality, fewer tokens used.', out: '将常规步骤分流给更快的执行模型：同等质量，更省 Token。' },
+    { in: 'Controls how much time and quota the model spends reasoning before responding. Higher effort improves accuracy on hard problems, at the cost of slower responses and higher quota use.', out: '控制模型在作答前用于深度推理的时间与配额。提高思考深度可增强复杂问题的准确率，但响应会更慢且消耗更多配额。' },
   ];
 
   const properNouns = [
