@@ -10,10 +10,34 @@ const KEYCAP_RE =
 const SNAKE_ID_RE = /^[A-Za-z0-9-]+_[A-Za-z0-9_.-]+$/;
 const PAREN_ID_RE = /\([A-Za-z0-9_-]+_[A-Za-z0-9_-]+\)$/;
 const SLUG_ID_RE = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+){2,}$/;
+const SLASH_TOKEN_RE = /^\/[A-Za-z][\w-]*$/;
+const KEBAB_ID_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/;
+const LOWERCASE_RESERVED_IDS = new Set([
+  'plan',
+  'browser',
+  'teamwork',
+  'learn',
+  'boost',
+  'compact',
+  'schedule',
+  'goal',
+  'swarm',
+  'automation',
+  'conversations',
+  'plugin',
+  'skills',
+  'rules',
+  'grill-me',
+  'agy-customizations',
+  'antigravity-cn',
+]);
 
 export function isNonTranslatableProperNoun(text) {
   const trimmed = String(text || '').trim();
   if (!trimmed) return false;
+  if (LOWERCASE_RESERVED_IDS.has(trimmed)) return true;
+  if (SLASH_TOKEN_RE.test(trimmed)) return true;
+  if (KEBAB_ID_RE.test(trimmed)) return true;
   if (AI_MODEL_NAME_RE.test(trimmed)) return true;
   if (BRAND_OR_PRODUCT_RE.test(trimmed)) return true;
   if (KEYCAP_RE.test(trimmed)) return true;

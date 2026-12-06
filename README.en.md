@@ -72,7 +72,7 @@ curl -fsSL https://raw.githubusercontent.com/MightyNight/Antigravity-CN/main/ins
 
 ### Method 2: Portable Release Package (No CLI Needed)
 
-1. Download `Antigravity-CN-v2.2.3.zip` from [**Latest Releases**](https://github.com/MightyNight/Antigravity-CN/releases/latest);
+1. Download `Antigravity-CN-v2.2.4.zip` from [**Latest Releases**](https://github.com/MightyNight/Antigravity-CN/releases/latest);
 2. Extract the archive and double-click **`一键安装.bat`** (auto-installs Node.js if missing, installs dependencies, and applies the initial patch);
 3. **Fully quit and restart Antigravity** (on Windows, right-click the system tray icon to quit first).
 

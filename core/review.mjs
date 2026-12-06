@@ -40,12 +40,13 @@ export async function runReview(dataDirArg) {
   };
 
   const wrappedCode = `
-let translateTextFunc, translateNodeFunc, shouldSkipElemFunc, parseQuotaDataFunc;
-${injectionCode.replace('(function() {', '(function() {\n  translateTextFunc = translateText;\n  translateNodeFunc = translateNode;\n  shouldSkipElemFunc = shouldSkipElement;\n  parseQuotaDataFunc = parseQuotaData;')}
+let translateTextFunc, translateNodeFunc, shouldSkipElemFunc, parseQuotaDataFunc, parseQuotaSummaryFunc;
+${injectionCode.replace('(function() {', '(function() {\n  translateTextFunc = translateText;\n  translateNodeFunc = translateNode;\n  shouldSkipElemFunc = shouldSkipElement;\n  parseQuotaDataFunc = parseQuotaData;\n  parseQuotaSummaryFunc = parseQuotaSummary;')}
 this.translateText = translateTextFunc;
 this.translateNode = translateNodeFunc;
 this.shouldSkipElement = shouldSkipElemFunc;
 this.parseQuotaData = parseQuotaDataFunc;
+this.parseQuotaSummary = parseQuotaSummaryFunc;
 `;
 
   vm.createContext(sandbox);
@@ -55,6 +56,7 @@ this.parseQuotaData = parseQuotaDataFunc;
   const translateNode = sandbox.translateNode;
   const shouldSkipElement = sandbox.shouldSkipElement;
   const parseQuotaData = sandbox.parseQuotaData;
+  const parseQuotaSummary = sandbox.parseQuotaSummary;
 
   let totalTests = 0;
   let passedTests = 0;
@@ -351,6 +353,73 @@ this.parseQuotaData = parseQuotaDataFunc;
   assert(
     '主进程 dist/ipcHandlers.js 已包含沙箱配置与漏词桥接通道',
     ipcJsText.includes('agy-cn:record-missed') && ipcJsText.includes('agy-cn:get-config-sync')
+  );
+  assert(
+    '主进程 dist/ipcHandlers.js 仅注册一次 agy-cn:quota-debug 诊断通道',
+    ipcJsText.split('agy-cn:quota-debug').length - 1 === 1
+  );
+
+  // 输入框内 contenteditable="false" 的命令 chip 保护测试
+  const mockChip = {
+    nodeType: 1,
+    tagName: 'SPAN',
+    className: '',
+    isContentEditable: false,
+    closest: (sel) => (sel.includes('[contenteditable]') ? { nodeType: 1, isContentEditable: true } : null),
+  };
+  const mockChipText = { nodeType: 3, nodeValue: 'plan', parentElement: mockChip };
+  translateNode(mockChipText);
+  assert('输入框内 contenteditable=false 的命令 chip 文本 "plan" 不被翻译', mockChipText.nodeValue === 'plan');
+
+  assert(
+    '小写命令词 "plan" / "browser" 与 kebab-case / 斜杠命令不被误译',
+    translateText('plan') === 'plan' &&
+      translateText('browser') === 'browser' &&
+      translateText('grill-me') === 'grill-me' &&
+      translateText('/plan') === '/plan'
+  );
+
+  const summaryParsed = parseQuotaSummary({
+    buckets: [
+      { bucketId: 'gemini-5h', displayName: 'Gemini', window: '5h', remainingFraction: 0.96 },
+      { bucketId: 'claude-5h', displayName: 'Claude', window: '5h', remainingFraction: 0.7 },
+      { bucketId: 'claude-weekly', displayName: 'Claude', window: 'weekly', remainingFraction: 0.42 },
+    ],
+  });
+  assert(
+    'parseQuotaSummary 取各系列多窗口最小值 (Claude=42%, Gemini=96%)',
+    Boolean(summaryParsed && summaryParsed.claude && summaryParsed.claude.pct === 42 && summaryParsed.gemini && summaryParsed.gemini.pct === 96)
+  );
+
+  const wrappedSummaryParsed = parseQuotaSummary({
+    response: {
+      groups: [
+        {
+          displayName: 'Gemini',
+          buckets: [
+            { bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.88 },
+            { bucketId: 'gemini-disabled', window: 'weekly', remainingFraction: 0.1, disabled: true },
+          ],
+        },
+        {
+          displayName: 'Claude',
+          buckets: [
+            { bucketId: 'claude-5h', window: '5h', remainingFraction: 0.85 },
+            { bucketId: 'claude-weekly', window: 'weekly', remainingFraction: 0.35 },
+          ],
+        },
+      ],
+    },
+  });
+  assert(
+    'parseQuotaSummary 解包 response.groups 并跳过 disabled bucket (Claude=35%, Gemini=88%)',
+    Boolean(
+      wrappedSummaryParsed &&
+        wrappedSummaryParsed.claude &&
+        wrappedSummaryParsed.claude.pct === 35 &&
+        wrappedSummaryParsed.gemini &&
+        wrappedSummaryParsed.gemini.pct === 88
+    )
   );
 
   let missedNodeSafe = true;

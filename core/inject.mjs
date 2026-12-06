@@ -193,6 +193,19 @@ const IPC_HELPER = `// --- Antigravity I18n IPC ---
                 fsMod.writeFileSync(missedPath, JSON.stringify(Array.from(merged), null, 2), 'utf8');
             } catch (e) {}
         });
+        var lastQuotaDebugAt = 0;
+        ipcMain.on('agy-cn:quota-debug', function(_ev, payload) {
+            try {
+                var now = Date.now();
+                if (now - lastQuotaDebugAt < 600000) return;
+                if (!payload || typeof payload !== 'object') return;
+                lastQuotaDebugAt = now;
+                var dataDir = getDataDir();
+                fsMod.mkdirSync(dataDir, { recursive: true });
+                var dbgPath = pathMod.join(dataDir, 'quota-debug.json');
+                fsMod.writeFileSync(dbgPath, JSON.stringify(payload, null, 2), 'utf8');
+            } catch (e) {}
+        });
     } catch (e) {}
 })();
 // --- End I18n IPC ---`;

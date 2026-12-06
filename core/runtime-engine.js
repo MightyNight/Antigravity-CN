@@ -39,6 +39,7 @@
         { re: /^Skills (\d+)$/i, rep: '技能 ($1)' },
         { re: /^Modified in (.+)$/i, rep: '修改于 $1' },
         { re: /^Your Plan: (.+)$/i, rep: '当前订阅方案：$1' },
+        { re: /^Models within this group:\s*(.+)$/i, rep: '该分组包含的模型：$1' },
         { re: /^Exit code:\s*(\d+)$/i, rep: '退出码: $1' },
         { re: /^Exit code\s*(\d+)$/i, rep: '退出码 $1' },
         { re: /^(\d+)\s*d$/i, rep: '$1 天前' },
@@ -150,10 +151,20 @@
     const SNAKE_ID_RE = /^[A-Za-z0-9-]+_[A-Za-z0-9_.-]+$/;
     const PAREN_ID_RE = /\([A-Za-z0-9_-]+_[A-Za-z0-9_-]+\)$/;
     const SLUG_ID_RE = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+){2,}$/;
+    const SLASH_TOKEN_RE = /^\/[A-Za-z][\w-]*$/;
+    const KEBAB_ID_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/;
+    const LOWERCASE_RESERVED_IDS = new Set([
+        'plan', 'browser', 'teamwork', 'learn', 'boost', 'compact',
+        'schedule', 'goal', 'swarm', 'automation', 'conversations',
+        'plugin', 'skills', 'rules', 'grill-me', 'agy-customizations', 'antigravity-cn',
+    ]);
 
     function isNonTranslatableProperNoun(raw) {
         const s = String(raw || '').trim();
         if (!s) return false;
+        if (LOWERCASE_RESERVED_IDS.has(s)) return true;
+        if (SLASH_TOKEN_RE.test(s)) return true;
+        if (KEBAB_ID_RE.test(s)) return true;
         if (AI_MODEL_NAME_RE.test(s)) return true;
         if (BRAND_OR_PRODUCT_RE.test(s)) return true;
         if (KEYCAP_RE.test(s)) return true;
@@ -256,6 +267,9 @@
     function isProtectedContainer(elem) {
         if (!elem || elem.nodeType !== 1) return false;
         if (elem.isContentEditable) return true;
+        if (elem.closest && elem.closest('[contenteditable], [role="textbox"], [data-lexical-editor], .ProseMirror, [data-slate-editor]')) {
+            return true;
+        }
 
         const cls = elem.className;
         if (typeof cls === 'string') {
@@ -309,9 +323,12 @@
         }
 
         // 3. 大小写自适应匹配（应对 CSS text-transform: uppercase 如 LAYOUT CONTROLS, CONVERSATION）
-        const lower = normalized.toLowerCase();
-        if (Object.prototype.hasOwnProperty.call(lowerDict, lower)) {
-            return replaceTrimmed(text, trimmed, lowerDict[lower]);
+        // 单个全小写单词（如 plan / browser / learn）多为命令名或标识符，不走大小写不敏感回退
+        if (!/^[a-z][a-z0-9_-]*$/.test(normalized)) {
+            const lower = normalized.toLowerCase();
+            if (Object.prototype.hasOwnProperty.call(lowerDict, lower)) {
+                return replaceTrimmed(text, trimmed, lowerDict[lower]);
+            }
         }
 
         // 4. 技能库与扩展描述前缀智能匹配（解决 SKILL.md 动态长句与末尾换行/截断匹配）
@@ -566,6 +583,155 @@
         return mins + '分';
     }
 
+    function unwrapQuotaSummary(payload) {
+        let root = payload;
+        if (root && root.response && typeof root.response === 'object') root = root.response;
+        if (root && root.summary && typeof root.summary === 'object') root = root.summary;
+        return root;
+    }
+
+    function parseQuotaSummary(payload) {
+        const root = unwrapQuotaSummary(payload);
+        if (!root || typeof root !== 'object') return null;
+
+        const candidates = [];
+        function collectBucket(b, ctxText) {
+            if (!b || typeof b !== 'object' || b.disabled === true) return;
+            const id = b.bucketId || b.bucket_id || b.id || '';
+            const name = b.displayName || b.display_name || b.name || '';
+            const desc = b.description || '';
+            const modelList = Array.isArray(b.models)
+                ? b.models.join(' ')
+                : (Array.isArray(b.modelNames) ? b.modelNames.join(' ') : '');
+            const label = [ctxText, id, name, desc, modelList].filter(Boolean).join(' ');
+            const reset = b.resetTime || b.reset_time || b.nextResetTime || b.next_reset_time || b.resetAt || b.reset_at || b.windowResetTime || null;
+            let rawFrac;
+            if (typeof b.remainingFraction === 'number') rawFrac = b.remainingFraction;
+            else if (typeof b.remaining_fraction === 'number') rawFrac = b.remaining_fraction;
+            else if (b.remaining && typeof b.remaining.value === 'number') rawFrac = b.remaining.value;
+            const hasFrac = typeof rawFrac === 'number';
+            if (label || hasFrac) {
+                candidates.push({
+                    label: label,
+                    hasFrac: hasFrac,
+                    frac: hasFrac ? rawFrac : 1,
+                    reset: reset,
+                    explicit: hasFrac || Boolean(id || name || b.window),
+                });
+            }
+        }
+
+        if (Array.isArray(root.buckets)) {
+            for (let i = 0; i < root.buckets.length; i++) {
+                collectBucket(root.buckets[i], '');
+            }
+        }
+        if (Array.isArray(root.groups)) {
+            for (let i = 0; i < root.groups.length; i++) {
+                const g = root.groups[i];
+                if (!g || typeof g !== 'object' || g.disabled === true) continue;
+                const gModels = Array.isArray(g.models)
+                    ? g.models.join(' ')
+                    : (Array.isArray(g.modelNames) ? g.modelNames.join(' ') : '');
+                const gCtx = [g.groupId || g.group_id || g.id, g.displayName || g.display_name || g.name, g.description, gModels].filter(Boolean).join(' ');
+                if (Array.isArray(g.buckets)) {
+                    for (let j = 0; j < g.buckets.length; j++) {
+                        collectBucket(g.buckets[j], gCtx);
+                    }
+                } else {
+                    collectBucket(g, gCtx);
+                }
+            }
+        }
+
+        if (candidates.length === 0) return null;
+
+        function summarize(re) {
+            let minFrac = null;
+            let earliestReset = null;
+            let matchedAny = false;
+            let fallbackReset = null;
+            for (let i = 0; i < candidates.length; i++) {
+                const c = candidates[i];
+                if (!c.explicit || !re.test(c.label)) continue;
+                matchedAny = true;
+                if (fallbackReset === null && c.reset) fallbackReset = c.reset;
+                if (c.hasFrac) {
+                    if (minFrac === null || c.frac < minFrac) {
+                        minFrac = c.frac;
+                        earliestReset = c.reset;
+                    }
+                }
+            }
+            if (!matchedAny) return null;
+            if (minFrac === null) {
+                minFrac = 1;
+                earliestReset = fallbackReset;
+            }
+            const pct = Math.max(0, Math.min(100, Math.round(minFrac * 100)));
+            return { pct: pct, reset: formatResetCountdown(earliestReset) };
+        }
+
+        const gemini = summarize(/gemini|neon|carbon|hydrogen|orchestrator/i);
+        const claude = summarize(/claude|anthropic|opus|sonnet|haiku/i);
+        if (!gemini && !claude) return null;
+        return { gemini: gemini, claude: claude };
+    }
+
+    function sanitizeQuotaDebug(summaryRaw, statusRaw) {
+        function pickResetKeys(obj) {
+            if (!obj || typeof obj !== 'object') return {};
+            const out = {};
+            const keys = ['resetTime', 'reset_time', 'nextResetTime', 'next_reset_time', 'resetAt', 'reset_at', 'windowResetTime'];
+            for (let i = 0; i < keys.length; i++) {
+                if (obj[keys[i]] !== undefined) out[keys[i]] = obj[keys[i]];
+            }
+            return out;
+        }
+        function mapBucket(b) {
+            if (!b || typeof b !== 'object') return null;
+            let frac = null;
+            if (typeof b.remainingFraction === 'number') frac = b.remainingFraction;
+            else if (typeof b.remaining_fraction === 'number') frac = b.remaining_fraction;
+            else if (b.remaining && typeof b.remaining.value === 'number') frac = b.remaining.value;
+            return Object.assign({
+                keys: Object.keys(b),
+                bucketId: b.bucketId || b.bucket_id || b.id || null,
+                displayName: b.displayName || b.display_name || b.name || null,
+                description: b.description || null,
+                window: b.window || null,
+                disabled: Boolean(b.disabled),
+                remainingFraction: frac,
+            }, pickResetKeys(b));
+        }
+        const root = unwrapQuotaSummary(summaryRaw);
+        let summarySnap = null;
+        if (root && typeof root === 'object') {
+            summarySnap = {
+                topKeys: Object.keys(root),
+                buckets: Array.isArray(root.buckets) ? root.buckets.map(mapBucket) : null,
+                groups: Array.isArray(root.groups) ? root.groups.map((g) => g && typeof g === 'object' ? {
+                    keys: Object.keys(g),
+                    id: g.groupId || g.group_id || g.id || null,
+                    displayName: g.displayName || g.display_name || g.name || null,
+                    description: g.description || null,
+                    buckets: Array.isArray(g.buckets) ? g.buckets.map(mapBucket) : null,
+                } : null) : null,
+                modelAvailabilityKeys: (root.modelAvailabilities && typeof root.modelAvailabilities === 'object') ? Object.keys(root.modelAvailabilities) : null,
+            };
+        }
+        let statusSnap = null;
+        const models = statusRaw && statusRaw.userStatus && statusRaw.userStatus.cascadeModelConfigData && statusRaw.userStatus.cascadeModelConfigData.clientModelConfigs;
+        if (Array.isArray(models)) {
+            statusSnap = models.map((m) => ({
+                label: m && m.label ? m.label : null,
+                remainingFraction: m && m.quotaInfo && typeof m.quotaInfo.remainingFraction === 'number' ? m.quotaInfo.remainingFraction : null,
+                resetTime: m && m.quotaInfo ? (m.quotaInfo.resetTime || null) : null,
+            }));
+        }
+        return { capturedAt: new Date().toISOString(), summary: summarySnap, userStatusModels: statusSnap };
+    }
+
     function parseQuotaData(payload) {
         const models = payload && payload.userStatus && payload.userStatus.cascadeModelConfigData && payload.userStatus.cascadeModelConfigData.clientModelConfigs;
         if (!Array.isArray(models) || models.length === 0) return null;
@@ -696,6 +862,24 @@
             }
         }
 
+        let lastFetchAt = 0;
+        let lastDebugSentAt = 0;
+
+        async function postLs(method, csrf, bodyObj) {
+            try {
+                const res = await fetch('/exa.language_server_pb.LanguageServerService/' + method, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-codeium-csrf-token': csrf,
+                    },
+                    body: JSON.stringify(bodyObj || {}),
+                });
+                if (res && res.ok) return await res.json();
+            } catch {}
+            return null;
+        }
+
         async function fetchAndRender() {
             if (!isQuotaWidgetEnabled()) {
                 removeWidget();
@@ -703,26 +887,50 @@
             }
             if (isFetching) return;
             isFetching = true;
+            lastFetchAt = Date.now();
+            renderQuota(lastData);
             try {
                 const csrf = (window.__APP_CONFIG__ && window.__APP_CONFIG__.csrfToken) ||
                     (typeof localStorage !== 'undefined' && localStorage.getItem('agy_session_csrf_token')) || '';
-                const res = await fetch('/exa.language_server_pb.LanguageServerService/GetUserStatus', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'x-codeium-csrf-token': csrf,
-                    },
-                    body: '{}',
-                });
-                if (res.ok) {
-                    const json = await res.json();
-                    const parsed = parseQuotaData(json);
-                    if (parsed) lastData = parsed;
+
+                const summaryRaw = await postLs('RetrieveUserQuotaSummary', csrf, { forceRefresh: true });
+                const summaryParsed = summaryRaw ? parseQuotaSummary(summaryRaw) : null;
+
+                let statusRaw = null;
+                let statusParsed = null;
+                const needStatusFallback = !summaryParsed || !summaryParsed.gemini || !summaryParsed.claude;
+                const needDebugDump = Date.now() - lastDebugSentAt >= 600000;
+                if (needStatusFallback || needDebugDump) {
+                    statusRaw = await postLs('GetUserStatus', csrf, {});
+                    if (statusRaw) statusParsed = parseQuotaData(statusRaw);
+                }
+
+                if (summaryParsed || statusParsed) {
+                    lastData = {
+                        gemini: (summaryParsed && summaryParsed.gemini) || (statusParsed && statusParsed.gemini) || null,
+                        claude: (summaryParsed && summaryParsed.claude) || (statusParsed && statusParsed.claude) || null,
+                    };
+                }
+
+                if (needDebugDump && (summaryRaw || statusRaw)) {
+                    const ipc = getIpcRenderer();
+                    if (ipc && typeof ipc.send === 'function') {
+                        lastDebugSentAt = Date.now();
+                        ipc.send('agy-cn:quota-debug', sanitizeQuotaDebug(summaryRaw, statusRaw));
+                    }
                 }
             } catch {} finally {
                 isFetching = false;
                 renderQuota(lastData);
             }
+        }
+
+        function triggerThrottledFetch() {
+            try {
+                if (!isQuotaWidgetEnabled()) return;
+                if (Date.now() - lastFetchAt < 15000) return;
+                fetchAndRender();
+            } catch {}
         }
 
         setInterval(() => {
@@ -742,7 +950,16 @@
             try {
                 if (isQuotaWidgetEnabled()) fetchAndRender();
             } catch {}
-        }, 60000);
+        }, 30000);
+
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+            window.addEventListener('focus', triggerThrottledFetch);
+        }
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') triggerThrottledFetch();
+            });
+        }
 
         setTimeout(() => {
             try {

@@ -1,5 +1,14 @@
 # 更新日志 (Changelog)
 
+## v2.2.4 (2026-12-07)
+
+### 🐛 实时额度同步修复与输入框命令保护
+- **修复左下角双行额度条 Claude 用量不更新的问题**：优先请求 `RetrieveUserQuotaSummary`（传入 `forceRefresh: true` 并正确解包外层 `response` 结构），过滤 `disabled` 桶并取 5 小时 / 每周窗口最小值；支持 30 秒自动轮询、窗口聚焦/可见性切回节流刷新（≥15s），并保留 `GetUserStatus` 按系列回退。
+- **修复选中 `/plan` 等斜杠命令后输入框标签被误翻的问题**：在 `core/runtime-engine.js` 的 `isProtectedContainer()` 增加 `[contenteditable]`、`[role="textbox"]`、`[data-lexical-editor]`、`.ProseMirror`、`[data-slate-editor]` 祖先容器保护，彻底隔离输入框内 `contenteditable="false"` 命令 chip；同时对单个全小写单词跳过 `lowerDict` 大小写不敏感回退。
+- **强化专有名词与标识符守卫**：在 `core/proper-nouns.mjs` 与运行时引擎同步新增 `/命令`、`kebab-case` 技能名与小写保留词集合，并移除 `core/dictionary.json` 中 `Plan`、`Swarm`、`Turbo`、`Google Chrome`、`project`/`projects` 等易误伤词条。
+- **补全模型选择器与界面高频词条**：整合 `Thinking effort` 思考深度分级（`Low` / `Medium` / `High` / `Extra` / `Max` / `Minimal`）与悬浮说明、语音模式选择、权限提示、`API Keys` 等词条（核心词库共计 1,426 条），新增 `Models within this group:` 动态匹配。
+- **对抗性审查升级至 36/36**：新增输入框 chip 保护、小写命令词隔离、`parseQuotaSummary` 多窗口与 `response.groups` 解包及 `agy-cn:quota-debug` 单次注册回归测试。
+
 ## v2.2.3 (2026-12-05)
 
 ### 🛡️ 专有名词与 AI 模型名四层硬保护
