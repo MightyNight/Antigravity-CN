@@ -42,13 +42,6 @@
         { re: /^Models within this group:\s*(.+)$/i, rep: '该分组包含的模型：$1' },
         { re: /^Exit code:\s*(\d+)$/i, rep: '退出码: $1' },
         { re: /^Exit code\s*(\d+)$/i, rep: '退出码 $1' },
-        { re: /^(\d+)\s*d$/i, rep: '$1 天前' },
-        { re: /^(\d+)\s*h$/i, rep: '$1 小时前' },
-        { re: /^(\d+)\s*m$/i, rep: '$1 分钟前' },
-        { re: /^(\d+)\s*s$/i, rep: '$1 秒前' },
-        { re: /^(\d+)\s*w$/i, rep: '$1 周前' },
-        { re: /^(\d+)\s*mo$/i, rep: '$1 个月前' },
-        { re: /^(\d+)\s*y$/i, rep: '$1 年前' },
         { re: /^(\d+)\s*days?\s*ago$/i, rep: '$1 天前' },
         { re: /^(\d+)\s*hours?\s*ago$/i, rep: '$1 小时前' },
         { re: /^(\d+)\s*minutes?\s*ago$/i, rep: '$1 分钟前' },
@@ -257,12 +250,66 @@
     let isTranslating = false;
     // WeakMap 存储每个节点最近一次翻译后的文本值，解决 React 复用文本节点更新内容时不触发再次翻译的问题
     const translatedNodeValues = new WeakMap();
+    const originalTextMap = new WeakMap();
+    const originalAttrMap = new WeakMap();
+    const trackedNodes = new Set();
+    const trackedAttrElements = new Set();
+    const SKIP_ARIA_LABEL_VALUES = new Set(['Cancel']);
+
+    function trackTranslatedTextNode(node, origVal, transVal) {
+        if (!originalTextMap.has(node)) {
+            originalTextMap.set(node, { orig: origVal, trans: transVal });
+        } else {
+            const rec = originalTextMap.get(node);
+            if (rec && rec.trans !== origVal) rec.orig = origVal;
+            if (rec) rec.trans = transVal;
+        }
+        trackedNodes.add(node);
+        if (trackedNodes.size > 4000) {
+            for (const n of trackedNodes) {
+                if (n && n.isConnected === false) trackedNodes.delete(n);
+                if (trackedNodes.size <= 3000) break;
+            }
+        }
+    }
+
+    function restoreAllTranslations() {
+        isTranslating = true;
+        try {
+            for (const node of trackedNodes) {
+                if (!node) { trackedNodes.delete(node); continue; }
+                const rec = originalTextMap.get(node);
+                if (rec && node.nodeValue === rec.trans) {
+                    node.nodeValue = rec.orig;
+                    translatedNodeValues.delete(node);
+                }
+                if (node.isConnected === false) trackedNodes.delete(node);
+            }
+            for (const el of trackedAttrElements) {
+                if (!el) { trackedAttrElements.delete(el); continue; }
+                const rec = originalAttrMap.get(el);
+                if (rec) {
+                    if (rec.placeholder && el.placeholder === rec.placeholder.trans) el.placeholder = rec.placeholder.orig;
+                    if (rec.title && el.title === rec.title.trans) el.title = rec.title.orig;
+                    if (rec.ariaLabel && typeof el.getAttribute === 'function' && el.getAttribute('aria-label') === rec.ariaLabel.trans && typeof el.setAttribute === 'function') {
+                        el.setAttribute('aria-label', rec.ariaLabel.orig);
+                    }
+                    if (rec.value && el.value === rec.value.trans) el.value = rec.value.orig;
+                }
+                if (el.isConnected === false) trackedAttrElements.delete(el);
+            }
+        } finally {
+            isTranslating = false;
+        }
+    }
 
     function replaceTrimmed(text, trimmed, replacement) {
         const idx = text.indexOf(trimmed);
         if (idx === -1) return replacement;
         return text.slice(0, idx) + replacement + text.slice(idx + trimmed.length);
     }
+
+    const PROTECTED_SELECTOR = '.prose, [data-message], .chat-message, .monaco-editor, .monaco-diff-editor, .cm-editor, .shiki, .hljs, .xterm, [data-testid="conversation-item"], [data-testid="message-body"], [data-agy-cn-widget], [data-testid="menu-option-label"], [data-testid="menu-option-trailing-label"], [data-markdown-root], [data-testid="planner-response-text"], [data-testid="user-message-content"], [data-testid="user-input-step"], [data-testid="thinking-collapsible-trigger"], [data-testid*="diff"], [data-testid*="code-viewer"], [data-file-uri], [role="treeitem"], [data-testid="file-tree-node-icon"], [data-project-card="true"], .google-symbols, .material-symbols-outlined, .codicon';
 
     function isProtectedContainer(elem) {
         if (!elem || elem.nodeType !== 1) return false;
@@ -275,21 +322,22 @@
         if (typeof cls === 'string') {
             if (
                 cls.includes('monaco-editor') ||
+                cls.includes('monaco-diff-editor') ||
                 cls.includes('xterm') ||
                 cls.includes('prose') ||
                 cls.includes('markdown') ||
                 cls.includes('chat-history') ||
                 cls.includes('chat-container') ||
                 cls.includes('message-content') ||
-                cls.includes('conversation-turn')
+                cls.includes('conversation-turn') ||
+                cls.includes('google-symbols') ||
+                cls.includes('material-symbols-outlined') ||
+                cls.includes('codicon')
             ) {
                 return true;
             }
         }
-        if (
-            elem.closest &&
-            elem.closest('.prose, [data-message], .chat-message, .monaco-editor, .xterm, [data-testid="conversation-item"], [data-testid="message-body"], [data-agy-cn-widget], [data-testid="menu-option-label"], [data-testid="menu-option-trailing-label"]')
-        ) {
+        if (elem.closest && elem.closest(PROTECTED_SELECTOR)) {
             return true;
         }
         return false;
@@ -300,6 +348,9 @@
         if (!elem || elem.nodeType !== 1) return false;
         const tag = elem.tagName;
         if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'CODE' || tag === 'PRE' || tag === 'TEXTAREA' || tag === 'INPUT') {
+            return true;
+        }
+        if (tag === 'OPTION' && typeof elem.hasAttribute === 'function' && !elem.hasAttribute('value')) {
             return true;
         }
         return isProtectedContainer(elem);
@@ -454,24 +505,76 @@
         return text;
     }
 
+    function recordOriginalAttr(node, field, orig, trans) {
+        let rec = originalAttrMap.get(node);
+        if (!rec) {
+            rec = {};
+            originalAttrMap.set(node, rec);
+        }
+        if (!rec[field] || rec[field].trans !== orig) {
+            rec[field] = { orig: orig, trans: trans };
+        } else {
+            rec[field].trans = trans;
+        }
+        trackedAttrElements.add(node);
+    }
+
     function translateElementAttributes(node) {
         if (node.placeholder && hasLatinRe.test(node.placeholder)) {
-            const t = translateText(node.placeholder);
-            if (t !== node.placeholder) node.placeholder = t;
+            const orig = node.placeholder;
+            const t = translateText(orig);
+            if (t !== orig) {
+                recordOriginalAttr(node, 'placeholder', orig, t);
+                node.placeholder = t;
+            }
         }
         if (node.title && hasLatinRe.test(node.title)) {
-            const t = translateText(node.title);
-            if (t !== node.title) node.title = t;
+            const orig = node.title;
+            const t = translateText(orig);
+            if (t !== orig) {
+                recordOriginalAttr(node, 'title', orig, t);
+                node.title = t;
+            }
         }
         const aria = typeof node.getAttribute === 'function' ? node.getAttribute('aria-label') : null;
-        if (aria && hasLatinRe.test(aria)) {
+        if (aria && !SKIP_ARIA_LABEL_VALUES.has(aria.trim()) && hasLatinRe.test(aria)) {
             const t = translateText(aria);
-            if (t !== aria && typeof node.setAttribute === 'function') node.setAttribute('aria-label', t);
+            if (t !== aria && typeof node.setAttribute === 'function') {
+                recordOriginalAttr(node, 'ariaLabel', aria, t);
+                node.setAttribute('aria-label', t);
+            }
         }
         if (node.tagName === 'INPUT' && (node.type === 'button' || node.type === 'submit')) {
             if (node.value && hasLatinRe.test(node.value)) {
-                const t = translateText(node.value);
-                if (t !== node.value) node.value = t;
+                const orig = node.value;
+                const t = translateText(orig);
+                if (t !== orig) {
+                    recordOriginalAttr(node, 'value', orig, t);
+                    node.value = t;
+                }
+            }
+        }
+    }
+
+    function translateTextNode(node) {
+        const val = node.nodeValue;
+        if (!val || translatedNodeValues.get(node) === val) return;
+        if (hasLatinRe.test(val)) {
+            if (node.parentElement && shouldSkipElement(node.parentElement)) {
+                return;
+            }
+            const trans = translateText(val);
+            if (trans !== val) {
+                isTranslating = true;
+                try {
+                    trackTranslatedTextNode(node, val, trans);
+                    node.nodeValue = trans;
+                    translatedNodeValues.set(node, trans);
+                } finally {
+                    isTranslating = false;
+                }
+            } else if (node.parentElement) {
+                recordMissedUiText(node.parentElement, val);
             }
         }
     }
@@ -481,25 +584,7 @@
 
         // 文本节点
         if (node.nodeType === 3) {
-            const val = node.nodeValue;
-            if (!val || translatedNodeValues.get(node) === val) return;
-            if (hasLatinRe.test(val)) {
-                if (node.parentElement && shouldSkipElement(node.parentElement)) {
-                    return;
-                }
-                const trans = translateText(val);
-                if (trans !== val) {
-                    isTranslating = true;
-                    try {
-                        node.nodeValue = trans;
-                        translatedNodeValues.set(node, trans);
-                    } finally {
-                        isTranslating = false;
-                    }
-                } else if (node.parentElement) {
-                    recordMissedUiText(node.parentElement, val);
-                }
-            }
+            translateTextNode(node);
             return;
         }
 
@@ -527,36 +612,79 @@
         }
     }
 
-    // 核心变动监听器（带 isTranslating 互斥锁与 characterData 保护）
+    // 微任务队列 + 6ms 时间切片批处理（防止长对话/流式输出阻塞主线程）
+    const pendingElementQueue = new Set();
+    const pendingTextQueue = new Set();
+    const pendingAttrQueue = new Set();
+    let flushScheduled = false;
+
+    function scheduleMicrotaskFlush() {
+        if (flushScheduled) return;
+        flushScheduled = true;
+        const runner = () => {
+            flushScheduled = false;
+            if (isTranslating || !isTranslationEnabled()) {
+                pendingElementQueue.clear();
+                pendingTextQueue.clear();
+                pendingAttrQueue.clear();
+                return;
+            }
+            const start = Date.now();
+            const BUDGET_MS = 6;
+
+            for (const el of pendingAttrQueue) {
+                pendingAttrQueue.delete(el);
+                if (el && el.nodeType === 1 && !shouldSkipElement(el)) {
+                    translateElementAttributes(el);
+                }
+                if (Date.now() - start >= BUDGET_MS) {
+                    scheduleMicrotaskFlush();
+                    return;
+                }
+            }
+            for (const tn of pendingTextQueue) {
+                pendingTextQueue.delete(tn);
+                if (tn && tn.nodeType === 3) {
+                    translateTextNode(tn);
+                }
+                if (Date.now() - start >= BUDGET_MS) {
+                    scheduleMicrotaskFlush();
+                    return;
+                }
+            }
+            for (const n of pendingElementQueue) {
+                pendingElementQueue.delete(n);
+                translateNode(n);
+                if (Date.now() - start >= BUDGET_MS) {
+                    scheduleMicrotaskFlush();
+                    return;
+                }
+            }
+        };
+        if (typeof queueMicrotask === 'function') queueMicrotask(runner);
+        else if (typeof setTimeout === 'function') setTimeout(runner, 0);
+        else runner();
+    }
+
+    // 核心变动监听器（支持 attributes + childList + characterData，带 isTranslating 互斥锁）
     const observer = new MutationObserver((mutations) => {
         if (isTranslating || !isTranslationEnabled()) return;
         for (let i = 0; i < mutations.length; i++) {
             const m = mutations[i];
             if (m.type === 'childList') {
                 for (let j = 0; j < m.addedNodes.length; j++) {
-                    translateNode(m.addedNodes[j]);
+                    const added = m.addedNodes[j];
+                    if (added && added.nodeType === 3) pendingTextQueue.add(added);
+                    else if (added) pendingElementQueue.add(added);
                 }
             } else if (m.type === 'characterData') {
-                const target = m.target;
-                const val = target.nodeValue;
-                if (val && translatedNodeValues.get(target) !== val && hasLatinRe.test(val)) {
-                    if (target.parentElement && shouldSkipElement(target.parentElement)) {
-                        continue;
-                    }
-                    const trans = translateText(val);
-                    if (trans !== val) {
-                        isTranslating = true;
-                        try {
-                            target.nodeValue = trans;
-                            translatedNodeValues.set(target, trans);
-                        } finally {
-                            isTranslating = false;
-                        }
-                    } else if (target.parentElement) {
-                        recordMissedUiText(target.parentElement, val);
-                    }
-                }
+                if (m.target) pendingTextQueue.add(m.target);
+            } else if (m.type === 'attributes') {
+                if (m.target && m.target.nodeType === 1) pendingAttrQueue.add(m.target);
             }
+        }
+        if (pendingElementQueue.size > 0 || pendingTextQueue.size > 0 || pendingAttrQueue.size > 0) {
+            scheduleMicrotaskFlush();
         }
     });
 
@@ -583,6 +711,66 @@
         return mins + '分';
     }
 
+    function formatResetClock(resetTimeIso) {
+        if (!resetTimeIso) return '';
+        const target = new Date(resetTimeIso);
+        const ms = target.getTime();
+        if (Number.isNaN(ms)) return '';
+        const pad = (n) => (n < 10 ? '0' + n : String(n));
+        const hm = pad(target.getHours()) + ':' + pad(target.getMinutes());
+        const now = new Date();
+        const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        const startOfTarget = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
+        const dayDiff = Math.round((startOfTarget - startOfToday) / 86400000);
+        if (dayDiff === 0) return '今天 ' + hm;
+        if (dayDiff === 1) return '明天 ' + hm;
+        return pad(target.getMonth() + 1) + '-' + pad(target.getDate()) + ' ' + hm;
+    }
+
+    function formatClockTime(tsMs) {
+        if (!tsMs) return '';
+        const d = new Date(tsMs);
+        if (Number.isNaN(d.getTime())) return '';
+        const pad = (n) => (n < 10 ? '0' + n : String(n));
+        return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+    }
+
+    function localizeQuotaGroupTitle(rawTitle) {
+        const s = String(rawTitle || '').trim();
+        if (!s) return '模型分组';
+        if (s === 'Gemini Models') return 'Gemini 模型组';
+        if (/claude.*gpt/i.test(s)) return 'Claude / GPT 模型组';
+        if (/claude/i.test(s)) return 'Claude 模型组';
+        if (/gemini/i.test(s)) return 'Gemini 模型组';
+        return s;
+    }
+
+    function localizeQuotaWindow(win, displayName) {
+        const w = String(win || '').trim().toLowerCase();
+        const dn = String(displayName || '').trim();
+        if (w === '5h' || /five\s*hour|5-?hour/i.test(dn)) return '5 小时限额';
+        if (w === 'weekly' || /weekly/i.test(dn)) return '每周限额';
+        if (w === 'daily' || /daily/i.test(dn)) return '每日限额';
+        return dn || win || '配额窗口';
+    }
+
+    function extractGroupModelsText(desc) {
+        const s = String(desc || '').trim();
+        if (!s) return '';
+        const m = s.match(/^Models within this group:\s*(.+)$/i);
+        return m ? m[1].trim() : '';
+    }
+
+    function localizeBucketNote(desc, pct) {
+        const s = String(desc || '').trim();
+        if (pct === 0 || /hit your 5-hour limit/i.test(s)) {
+            if (/AI credits/i.test(s)) return '已达 5 小时上限，付费套餐可临时使用 AI Credits';
+            if (/weekly limit does not currently apply/i.test(s)) return '已达 5 小时上限，当前优先受 5 小时限额约束';
+            return '当前窗口额度已用尽，等待自动重置';
+        }
+        return '';
+    }
+
     function unwrapQuotaSummary(payload) {
         let root = payload;
         if (root && root.response && typeof root.response === 'object') root = root.response;
@@ -595,6 +783,43 @@
         if (!root || typeof root !== 'object') return null;
 
         const candidates = [];
+        const groups = [];
+
+        function extractRawFrac(b) {
+            if (typeof b.remainingFraction === 'number') return b.remainingFraction;
+            if (typeof b.remaining_fraction === 'number') return b.remaining_fraction;
+            if (b.remaining && typeof b.remaining.value === 'number') return b.remaining.value;
+            return undefined;
+        }
+
+        function windowRank(w) {
+            const k = String(w || '').toLowerCase();
+            if (k === '5h' || /five|5-?hour/.test(k)) return 0;
+            if (k === 'daily') return 1;
+            if (k === 'weekly') return 2;
+            return 3;
+        }
+
+        function buildBucketDetail(b) {
+            const rawFrac = extractRawFrac(b);
+            const hasFrac = typeof rawFrac === 'number';
+            const frac = hasFrac ? rawFrac : 1;
+            const pct = Math.max(0, Math.min(100, Math.round(frac * 100)));
+            const resetIso = b.resetTime || b.reset_time || b.nextResetTime || b.next_reset_time || b.resetAt || b.reset_at || b.windowResetTime || null;
+            const winKey = String(b.window || b.bucketId || b.bucket_id || '').toLowerCase();
+            const desc = b.description || '';
+            const note = localizeBucketNote(desc, pct);
+            return {
+                windowKey: winKey,
+                windowLabel: localizeQuotaWindow(b.window, b.displayName || b.display_name || b.name),
+                pct: pct,
+                reset: formatResetCountdown(resetIso),
+                resetAtText: formatResetClock(resetIso),
+                note: note,
+                hitLimit: pct === 0 || Boolean(note),
+            };
+        }
+
         function collectBucket(b, ctxText) {
             if (!b || typeof b !== 'object' || b.disabled === true) return;
             const id = b.bucketId || b.bucket_id || b.id || '';
@@ -605,25 +830,44 @@
                 : (Array.isArray(b.modelNames) ? b.modelNames.join(' ') : '');
             const label = [ctxText, id, name, desc, modelList].filter(Boolean).join(' ');
             const reset = b.resetTime || b.reset_time || b.nextResetTime || b.next_reset_time || b.resetAt || b.reset_at || b.windowResetTime || null;
-            let rawFrac;
-            if (typeof b.remainingFraction === 'number') rawFrac = b.remainingFraction;
-            else if (typeof b.remaining_fraction === 'number') rawFrac = b.remaining_fraction;
-            else if (b.remaining && typeof b.remaining.value === 'number') rawFrac = b.remaining.value;
+            const rawFrac = extractRawFrac(b);
             const hasFrac = typeof rawFrac === 'number';
+            const win = String(b.window || '').toLowerCase();
+            const is5h = win === '5h' || /(?:\b5h\b|-5h\b|five[\s-]*hour)/i.test(label);
+            const isWeekly = win === 'weekly' || /weekly/i.test(label);
             if (label || hasFrac) {
                 candidates.push({
                     label: label,
                     hasFrac: hasFrac,
                     frac: hasFrac ? rawFrac : 1,
                     reset: reset,
+                    is5h: is5h,
+                    isWeekly: isWeekly,
                     explicit: hasFrac || Boolean(id || name || b.window),
                 });
             }
         }
 
         if (Array.isArray(root.buckets)) {
+            const gemBuckets = [];
+            const claudeBuckets = [];
             for (let i = 0; i < root.buckets.length; i++) {
-                collectBucket(root.buckets[i], '');
+                const b = root.buckets[i];
+                collectBucket(b, '');
+                if (!b || typeof b !== 'object' || b.disabled === true) continue;
+                const tag = [b.bucketId, b.bucket_id, b.id, b.displayName, b.display_name, b.name, b.description].filter(Boolean).join(' ');
+                if (/claude|anthropic|opus|sonnet|haiku/i.test(tag)) claudeBuckets.push(buildBucketDetail(b));
+                else if (/gemini|neon|carbon|hydrogen|orchestrator/i.test(tag)) gemBuckets.push(buildBucketDetail(b));
+            }
+            if (!Array.isArray(root.groups) || root.groups.length === 0) {
+                if (gemBuckets.length > 0) {
+                    gemBuckets.sort((a, b) => windowRank(a.windowKey) - windowRank(b.windowKey));
+                    groups.push({ title: 'Gemini 模型组', modelsText: '', buckets: gemBuckets });
+                }
+                if (claudeBuckets.length > 0) {
+                    claudeBuckets.sort((a, b) => windowRank(a.windowKey) - windowRank(b.windowKey));
+                    groups.push({ title: 'Claude 模型组', modelsText: '', buckets: claudeBuckets });
+                }
             }
         }
         if (Array.isArray(root.groups)) {
@@ -633,13 +877,28 @@
                 const gModels = Array.isArray(g.models)
                     ? g.models.join(' ')
                     : (Array.isArray(g.modelNames) ? g.modelNames.join(' ') : '');
+                const gTitleRaw = g.displayName || g.display_name || g.name || g.groupId || g.group_id || g.id || '';
                 const gCtx = [g.groupId || g.group_id || g.id, g.displayName || g.display_name || g.name, g.description, gModels].filter(Boolean).join(' ');
+                const gBuckets = [];
                 if (Array.isArray(g.buckets)) {
                     for (let j = 0; j < g.buckets.length; j++) {
                         collectBucket(g.buckets[j], gCtx);
+                        if (g.buckets[j] && typeof g.buckets[j] === 'object' && g.buckets[j].disabled !== true) {
+                            gBuckets.push(buildBucketDetail(g.buckets[j]));
+                        }
                     }
                 } else {
                     collectBucket(g, gCtx);
+                    gBuckets.push(buildBucketDetail(g));
+                }
+                if (gBuckets.length > 0) {
+                    gBuckets.sort((a, b) => windowRank(a.windowKey) - windowRank(b.windowKey));
+                    const modelsText = extractGroupModelsText(g.description) || (Array.isArray(g.models) ? g.models.join(', ') : (Array.isArray(g.modelNames) ? g.modelNames.join(', ') : ''));
+                    groups.push({
+                        title: localizeQuotaGroupTitle(gTitleRaw),
+                        modelsText: modelsText,
+                        buckets: gBuckets,
+                    });
                 }
             }
         }
@@ -647,14 +906,22 @@
         if (candidates.length === 0) return null;
 
         function summarize(re) {
-            let minFrac = null;
-            let earliestReset = null;
-            let matchedAny = false;
-            let fallbackReset = null;
+            const matched = [];
             for (let i = 0; i < candidates.length; i++) {
                 const c = candidates[i];
-                if (!c.explicit || !re.test(c.label)) continue;
-                matchedAny = true;
+                if (c.explicit && re.test(c.label)) matched.push(c);
+            }
+            if (matched.length === 0) return null;
+
+            const fiveHourList = matched.filter((c) => c.is5h);
+            const nonWeeklyList = fiveHourList.length === 0 ? matched.filter((c) => !c.isWeekly) : [];
+            const pool = fiveHourList.length > 0 ? fiveHourList : (nonWeeklyList.length > 0 ? nonWeeklyList : matched);
+
+            let minFrac = null;
+            let earliestReset = null;
+            let fallbackReset = null;
+            for (let i = 0; i < pool.length; i++) {
+                const c = pool[i];
                 if (fallbackReset === null && c.reset) fallbackReset = c.reset;
                 if (c.hasFrac) {
                     if (minFrac === null || c.frac < minFrac) {
@@ -663,7 +930,6 @@
                     }
                 }
             }
-            if (!matchedAny) return null;
             if (minFrac === null) {
                 minFrac = 1;
                 earliestReset = fallbackReset;
@@ -675,61 +941,7 @@
         const gemini = summarize(/gemini|neon|carbon|hydrogen|orchestrator/i);
         const claude = summarize(/claude|anthropic|opus|sonnet|haiku/i);
         if (!gemini && !claude) return null;
-        return { gemini: gemini, claude: claude };
-    }
-
-    function sanitizeQuotaDebug(summaryRaw, statusRaw) {
-        function pickResetKeys(obj) {
-            if (!obj || typeof obj !== 'object') return {};
-            const out = {};
-            const keys = ['resetTime', 'reset_time', 'nextResetTime', 'next_reset_time', 'resetAt', 'reset_at', 'windowResetTime'];
-            for (let i = 0; i < keys.length; i++) {
-                if (obj[keys[i]] !== undefined) out[keys[i]] = obj[keys[i]];
-            }
-            return out;
-        }
-        function mapBucket(b) {
-            if (!b || typeof b !== 'object') return null;
-            let frac = null;
-            if (typeof b.remainingFraction === 'number') frac = b.remainingFraction;
-            else if (typeof b.remaining_fraction === 'number') frac = b.remaining_fraction;
-            else if (b.remaining && typeof b.remaining.value === 'number') frac = b.remaining.value;
-            return Object.assign({
-                keys: Object.keys(b),
-                bucketId: b.bucketId || b.bucket_id || b.id || null,
-                displayName: b.displayName || b.display_name || b.name || null,
-                description: b.description || null,
-                window: b.window || null,
-                disabled: Boolean(b.disabled),
-                remainingFraction: frac,
-            }, pickResetKeys(b));
-        }
-        const root = unwrapQuotaSummary(summaryRaw);
-        let summarySnap = null;
-        if (root && typeof root === 'object') {
-            summarySnap = {
-                topKeys: Object.keys(root),
-                buckets: Array.isArray(root.buckets) ? root.buckets.map(mapBucket) : null,
-                groups: Array.isArray(root.groups) ? root.groups.map((g) => g && typeof g === 'object' ? {
-                    keys: Object.keys(g),
-                    id: g.groupId || g.group_id || g.id || null,
-                    displayName: g.displayName || g.display_name || g.name || null,
-                    description: g.description || null,
-                    buckets: Array.isArray(g.buckets) ? g.buckets.map(mapBucket) : null,
-                } : null) : null,
-                modelAvailabilityKeys: (root.modelAvailabilities && typeof root.modelAvailabilities === 'object') ? Object.keys(root.modelAvailabilities) : null,
-            };
-        }
-        let statusSnap = null;
-        const models = statusRaw && statusRaw.userStatus && statusRaw.userStatus.cascadeModelConfigData && statusRaw.userStatus.cascadeModelConfigData.clientModelConfigs;
-        if (Array.isArray(models)) {
-            statusSnap = models.map((m) => ({
-                label: m && m.label ? m.label : null,
-                remainingFraction: m && m.quotaInfo && typeof m.quotaInfo.remainingFraction === 'number' ? m.quotaInfo.remainingFraction : null,
-                resetTime: m && m.quotaInfo ? (m.quotaInfo.resetTime || null) : null,
-            }));
-        }
-        return { capturedAt: new Date().toISOString(), summary: summarySnap, userStatusModels: statusSnap };
+        return { gemini: gemini, claude: claude, groups: groups, updatedAt: Date.now() };
     }
 
     function parseQuotaData(payload) {
@@ -771,10 +983,208 @@
 
         let lastData = null;
         let isFetching = false;
+        let showTimer = null;
+        let hideTimer = null;
+        let popoverVisible = false;
+
+        function detectDarkTheme() {
+            try {
+                if (document.documentElement && document.documentElement.classList && document.documentElement.classList.contains('dark')) {
+                    return true;
+                }
+                if (document.body && typeof window.getComputedStyle === 'function') {
+                    const bg = window.getComputedStyle(document.body).backgroundColor || '';
+                    const m = bg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+                    if (m) {
+                        const lum = (Number(m[1]) * 299 + Number(m[2]) * 587 + Number(m[3]) * 114) / 1000;
+                        return lum < 128;
+                    }
+                }
+                if (typeof window.matchMedia === 'function') {
+                    return window.matchMedia('(prefers-color-scheme: dark)').matches;
+                }
+            } catch {}
+            return true;
+        }
+
+        function removePopover() {
+            if (showTimer) { clearTimeout(showTimer); showTimer = null; }
+            if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+            popoverVisible = false;
+            const pop = document.getElementById('agy-cn-quota-popover');
+            if (pop && pop.parentElement) pop.parentElement.removeChild(pop);
+        }
 
         function removeWidget() {
+            removePopover();
             const existing = document.getElementById('agy-cn-quota-widget');
             if (existing && existing.parentElement) existing.parentElement.removeChild(existing);
+        }
+
+        function ensurePopover() {
+            if (!document.body) return null;
+            let pop = document.getElementById('agy-cn-quota-popover');
+            const isDark = detectDarkTheme();
+            if (!pop) {
+                pop = document.createElement('div');
+                pop.id = 'agy-cn-quota-popover';
+                pop.setAttribute('data-agy-cn-widget', 'true');
+                pop.addEventListener('mouseenter', () => {
+                    if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+                });
+                pop.addEventListener('mouseleave', () => {
+                    scheduleHidePopover();
+                });
+                document.body.appendChild(pop);
+            }
+            const bg = isDark ? 'rgba(24, 24, 27, 0.96)' : 'rgba(255, 255, 255, 0.97)';
+            const fg = isDark ? '#e4e4e7' : '#18181b';
+            const border = isDark ? 'rgba(148, 163, 184, 0.24)' : 'rgba(15, 23, 42, 0.14)';
+            const shadow = isDark ? '0 10px 30px rgba(0,0,0,0.5)' : '0 10px 28px rgba(15,23,42,0.14)';
+            pop.style.cssText = 'position:fixed; z-index:2147483640; width:300px; max-height:calc(100vh - 24px); overflow-y:auto; border-radius:10px; padding:11px 12px; font-size:11px; line-height:1.45; user-select:none; box-sizing:border-box; backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); background:' + bg + '; color:' + fg + '; border:1px solid ' + border + '; box-shadow:' + shadow + ';';
+            return pop;
+        }
+
+        function positionPopover(widget, pop) {
+            if (!widget || !pop || typeof widget.getBoundingClientRect !== 'function') return;
+            const rect = widget.getBoundingClientRect();
+            const vw = window.innerWidth || 1280;
+            const vh = window.innerHeight || 720;
+            const left = Math.min(Math.max(8, vw - 312), Math.max(8, rect.right + 10));
+            const bottom = Math.max(10, vh - rect.bottom);
+            pop.style.left = left + 'px';
+            pop.style.bottom = bottom + 'px';
+            pop.style.top = 'auto';
+        }
+
+        function renderPopover(data) {
+            if (!popoverVisible) return;
+            const widget = document.getElementById('agy-cn-quota-widget');
+            if (!widget || widget.style.display === 'none') {
+                removePopover();
+                return;
+            }
+            const pop = ensurePopover();
+            if (!pop) return;
+            positionPopover(widget, pop);
+            pop.innerHTML = '';
+
+            const isDark = detectDarkTheme();
+            const cardBg = isDark ? 'rgba(148,163,184,0.06)' : 'rgba(15,23,42,0.035)';
+            const cardBorder = isDark ? 'rgba(148,163,184,0.16)' : 'rgba(15,23,42,0.09)';
+
+            const topBar = document.createElement('div');
+            topBar.style.cssText = 'display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;';
+            const heading = document.createElement('span');
+            heading.style.cssText = 'font-weight:600; font-size:12px;';
+            heading.textContent = '模型额度明细';
+
+            const rightMeta = document.createElement('div');
+            rightMeta.style.cssText = 'display:flex; align-items:center; gap:6px; font-size:10px; opacity:0.75;';
+            const timeSpan = document.createElement('span');
+            const updatedStr = data && data.updatedAt ? formatClockTime(data.updatedAt) : '';
+            timeSpan.textContent = isFetching ? '刷新中...' : (updatedStr ? '更新于 ' + updatedStr : '等待加载');
+            const popRefreshBtn = document.createElement('button');
+            popRefreshBtn.type = 'button';
+            popRefreshBtn.textContent = '↻';
+            popRefreshBtn.title = '立即刷新额度';
+            popRefreshBtn.style.cssText = 'background:transparent; border:none; color:inherit; cursor:pointer; padding:0 2px; font-size:12px; line-height:1;';
+            popRefreshBtn.onclick = function(e) {
+                e.stopPropagation();
+                fetchAndRender();
+            };
+            rightMeta.appendChild(timeSpan);
+            rightMeta.appendChild(popRefreshBtn);
+            topBar.appendChild(heading);
+            topBar.appendChild(rightMeta);
+            pop.appendChild(topBar);
+
+            const groups = data && Array.isArray(data.groups) ? data.groups : [];
+            if (groups.length === 0) {
+                const empty = document.createElement('div');
+                empty.style.cssText = 'padding:10px 6px; text-align:center; opacity:0.7;';
+                empty.textContent = '正在获取实时额度信息...';
+                pop.appendChild(empty);
+                return;
+            }
+
+            for (let i = 0; i < groups.length; i++) {
+                const g = groups[i];
+                const card = document.createElement('div');
+                card.style.cssText = 'padding:8px 9px; border-radius:8px; border:1px solid ' + cardBorder + '; background:' + cardBg + ';' + (i < groups.length - 1 ? ' margin-bottom:8px;' : '');
+
+                const gTitle = document.createElement('div');
+                gTitle.style.cssText = 'font-weight:600; font-size:11.5px; margin-bottom:' + (g.modelsText ? '2px;' : '6px;');
+                gTitle.textContent = g.title || '模型分组';
+                card.appendChild(gTitle);
+
+                if (g.modelsText) {
+                    const modelsEl = document.createElement('div');
+                    modelsEl.style.cssText = 'font-size:10px; opacity:0.68; margin-bottom:6px; line-height:1.35;';
+                    modelsEl.textContent = g.modelsText;
+                    card.appendChild(modelsEl);
+                }
+
+                const buckets = Array.isArray(g.buckets) ? g.buckets : [];
+                for (let j = 0; j < buckets.length; j++) {
+                    const b = buckets[j];
+                    const bWrap = document.createElement('div');
+                    bWrap.style.cssText = j < buckets.length - 1 ? 'margin-bottom:7px;' : '';
+
+                    const line = document.createElement('div');
+                    line.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:3px;';
+                    const wName = document.createElement('span');
+                    wName.style.cssText = 'font-weight:500;';
+                    wName.textContent = b.windowLabel || '配额窗口';
+
+                    const wVal = document.createElement('span');
+                    wVal.style.cssText = 'opacity:0.85; font-variant-numeric:tabular-nums; text-align:right;';
+                    const clockPart = b.resetAtText ? ' (' + b.resetAtText + ')' : '';
+                    wVal.textContent = b.pct + '% · ' + (b.reset || '--') + clockPart;
+                    if (b.hitLimit) wVal.style.color = '#ef4444';
+
+                    line.appendChild(wName);
+                    line.appendChild(wVal);
+                    bWrap.appendChild(line);
+
+                    const track = document.createElement('div');
+                    track.style.cssText = 'height:4px; border-radius:999px; background:rgba(148,163,184,0.22); overflow:hidden;';
+                    const fill = document.createElement('div');
+                    fill.style.cssText = 'height:100%; border-radius:999px; transition:width 0.3s ease; width:' + b.pct + '%; background:' + getBarColor(b.pct) + ';';
+                    track.appendChild(fill);
+                    bWrap.appendChild(track);
+
+                    if (b.note) {
+                        const noteEl = document.createElement('div');
+                        noteEl.style.cssText = 'margin-top:3px; font-size:10px; color:#f59e0b; line-height:1.3;';
+                        noteEl.textContent = b.note;
+                        bWrap.appendChild(noteEl);
+                    }
+
+                    card.appendChild(bWrap);
+                }
+                pop.appendChild(card);
+            }
+        }
+
+        function scheduleShowPopover() {
+            if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+            if (popoverVisible) return;
+            if (showTimer) clearTimeout(showTimer);
+            showTimer = setTimeout(() => {
+                showTimer = null;
+                popoverVisible = true;
+                renderPopover(lastData);
+            }, 120);
+        }
+
+        function scheduleHidePopover() {
+            if (showTimer) { clearTimeout(showTimer); showTimer = null; }
+            if (hideTimer) clearTimeout(hideTimer);
+            hideTimer = setTimeout(() => {
+                hideTimer = null;
+                removePopover();
+            }, 180);
         }
 
         function ensureWidget() {
@@ -788,6 +1198,7 @@
             const parentWidth = settingsBtn.parentElement.getBoundingClientRect ? settingsBtn.parentElement.getBoundingClientRect().width : 200;
             let widget = document.getElementById('agy-cn-quota-widget');
             if (parentWidth > 0 && parentWidth < 100) {
+                removePopover();
                 if (widget) widget.style.display = 'none';
                 return null;
             }
@@ -796,7 +1207,15 @@
                 widget = document.createElement('div');
                 widget.id = 'agy-cn-quota-widget';
                 widget.setAttribute('data-agy-cn-widget', 'true');
-                widget.style.cssText = 'margin: 4px 8px 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(148,163,184,0.2); background: rgba(148,163,184,0.06); font-size: 11px; line-height: 1.4; user-select: none;';
+                widget.style.cssText = 'margin: 4px 8px 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(148,163,184,0.2); background: rgba(148,163,184,0.06); font-size: 11px; line-height: 1.4; user-select: none; cursor: default; transition: border-color 0.15s ease;';
+                widget.addEventListener('mouseenter', () => {
+                    widget.style.borderColor = 'rgba(148,163,184,0.45)';
+                    scheduleShowPopover();
+                });
+                widget.addEventListener('mouseleave', () => {
+                    widget.style.borderColor = 'rgba(148,163,184,0.2)';
+                    scheduleHidePopover();
+                });
                 settingsBtn.parentElement.insertBefore(widget, settingsBtn);
             }
             widget.style.display = 'block';
@@ -825,7 +1244,9 @@
             refreshBtn.style.cssText = 'background:transparent; border:none; color:inherit; cursor:pointer; padding:0 2px; font-size:11px; opacity:0.85;';
             refreshBtn.onclick = function(e) {
                 e.stopPropagation();
-                fetchAndRender();
+                if (Date.now() - lastManualForceAt < 5000) return;
+                lastManualForceAt = Date.now();
+                fetchAndRender(true);
             };
             header.appendChild(title);
             header.appendChild(refreshBtn);
@@ -846,7 +1267,7 @@
                 nameSpan.textContent = r.key;
                 const valSpan = document.createElement('span');
                 valSpan.style.cssText = 'opacity:0.8; font-variant-numeric:tabular-nums;';
-                valSpan.textContent = r.info ? (pct + '% · ' + reset) : '加载中';
+                valSpan.textContent = r.info ? (reset === '--' ? (pct + '%') : (pct + '% · ' + reset)) : '加载中';
                 labelLine.appendChild(nameSpan);
                 labelLine.appendChild(valSpan);
 
@@ -863,7 +1284,7 @@
         }
 
         let lastFetchAt = 0;
-        let lastDebugSentAt = 0;
+        let lastManualForceAt = 0;
 
         async function postLs(method, csrf, bodyObj) {
             try {
@@ -880,7 +1301,7 @@
             return null;
         }
 
-        async function fetchAndRender() {
+        async function fetchAndRender(forceRefresh) {
             if (!isQuotaWidgetEnabled()) {
                 removeWidget();
                 return;
@@ -889,47 +1310,59 @@
             isFetching = true;
             lastFetchAt = Date.now();
             renderQuota(lastData);
+            if (popoverVisible) renderPopover(lastData);
             try {
                 const csrf = (window.__APP_CONFIG__ && window.__APP_CONFIG__.csrfToken) ||
                     (typeof localStorage !== 'undefined' && localStorage.getItem('agy_session_csrf_token')) || '';
 
-                const summaryRaw = await postLs('RetrieveUserQuotaSummary', csrf, { forceRefresh: true });
+                const summaryRaw = await postLs('RetrieveUserQuotaSummary', csrf, { forceRefresh: Boolean(forceRefresh) });
                 const summaryParsed = summaryRaw ? parseQuotaSummary(summaryRaw) : null;
 
                 let statusRaw = null;
                 let statusParsed = null;
                 const needStatusFallback = !summaryParsed || !summaryParsed.gemini || !summaryParsed.claude;
-                const needDebugDump = Date.now() - lastDebugSentAt >= 600000;
-                if (needStatusFallback || needDebugDump) {
+                if (needStatusFallback) {
                     statusRaw = await postLs('GetUserStatus', csrf, {});
                     if (statusRaw) statusParsed = parseQuotaData(statusRaw);
                 }
 
                 if (summaryParsed || statusParsed) {
+                    const fallbackGroups = [];
+                    if (!summaryParsed || !Array.isArray(summaryParsed.groups) || summaryParsed.groups.length === 0) {
+                        if (statusParsed && statusParsed.gemini) {
+                            fallbackGroups.push({
+                                title: 'Gemini 模型组',
+                                modelsText: '',
+                                buckets: [{ windowKey: 'current', windowLabel: '当前可用额度', pct: statusParsed.gemini.pct, reset: statusParsed.gemini.reset, resetAtText: '', note: '', hitLimit: statusParsed.gemini.pct === 0 }],
+                            });
+                        }
+                        if (statusParsed && statusParsed.claude) {
+                            fallbackGroups.push({
+                                title: 'Claude 模型组',
+                                modelsText: '',
+                                buckets: [{ windowKey: 'current', windowLabel: '当前可用额度', pct: statusParsed.claude.pct, reset: statusParsed.claude.reset, resetAtText: '', note: '', hitLimit: statusParsed.claude.pct === 0 }],
+                            });
+                        }
+                    }
                     lastData = {
                         gemini: (summaryParsed && summaryParsed.gemini) || (statusParsed && statusParsed.gemini) || null,
                         claude: (summaryParsed && summaryParsed.claude) || (statusParsed && statusParsed.claude) || null,
+                        groups: (summaryParsed && Array.isArray(summaryParsed.groups) && summaryParsed.groups.length > 0) ? summaryParsed.groups : fallbackGroups,
+                        updatedAt: Date.now(),
                     };
-                }
-
-                if (needDebugDump && (summaryRaw || statusRaw)) {
-                    const ipc = getIpcRenderer();
-                    if (ipc && typeof ipc.send === 'function') {
-                        lastDebugSentAt = Date.now();
-                        ipc.send('agy-cn:quota-debug', sanitizeQuotaDebug(summaryRaw, statusRaw));
-                    }
                 }
             } catch {} finally {
                 isFetching = false;
                 renderQuota(lastData);
+                if (popoverVisible) renderPopover(lastData);
             }
         }
 
         function triggerThrottledFetch() {
             try {
                 if (!isQuotaWidgetEnabled()) return;
-                if (Date.now() - lastFetchAt < 15000) return;
-                fetchAndRender();
+                if (Date.now() - lastFetchAt < 60000) return;
+                fetchAndRender(false);
             } catch {}
         }
 
@@ -938,7 +1371,7 @@
                 if (isQuotaWidgetEnabled()) {
                     if (!document.getElementById('agy-cn-quota-widget') && document.querySelector('[data-testid="settings-button"]')) {
                         renderQuota(lastData);
-                        if (!lastData) fetchAndRender();
+                        if (!lastData) fetchAndRender(false);
                     }
                 } else {
                     removeWidget();
@@ -948,12 +1381,20 @@
 
         setInterval(() => {
             try {
-                if (isQuotaWidgetEnabled()) fetchAndRender();
+                if (isQuotaWidgetEnabled()) fetchAndRender(false);
             } catch {}
-        }, 30000);
+        }, 300000);
 
         if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
             window.addEventListener('focus', triggerThrottledFetch);
+            window.addEventListener('resize', () => {
+                if (popoverVisible) {
+                    const w = document.getElementById('agy-cn-quota-widget');
+                    const p = document.getElementById('agy-cn-quota-popover');
+                    if (w && p) positionPopover(w, p);
+                    else removePopover();
+                }
+            });
         }
         if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
             document.addEventListener('visibilitychange', () => {
@@ -965,20 +1406,43 @@
             try {
                 if (isQuotaWidgetEnabled()) {
                     renderQuota(lastData);
-                    fetchAndRender();
+                    fetchAndRender(false);
                 }
             } catch {}
         }, 1200);
     }
 
-    // 极速初始化：在文档最早可观测阶段立即挂载，彻底消除闪烁
+    // 极速初始化：在文档最早可观测阶段立即挂载，支持零重启中英热切
+    let lastTranslationEnabled = isTranslationEnabled();
     function init() {
         const root = document.documentElement || document.body || document;
         if (root) {
-            observer.observe(root, { childList: true, subtree: true, characterData: true });
-            translateNode(root);
+            observer.observe(root, {
+                childList: true,
+                subtree: true,
+                characterData: true,
+                attributes: true,
+                attributeFilter: ['title', 'placeholder', 'aria-label'],
+            });
+            if (lastTranslationEnabled) translateNode(root);
         }
         try { initQuotaWidget(); } catch {}
+        if (typeof setInterval === 'function') {
+            setInterval(() => {
+                try {
+                    const cur = isTranslationEnabled();
+                    if (cur !== lastTranslationEnabled) {
+                        lastTranslationEnabled = cur;
+                        if (!cur) {
+                            restoreAllTranslations();
+                        } else {
+                            const r = document.body || document.documentElement;
+                            if (r) translateNode(r);
+                        }
+                    }
+                } catch {}
+            }, 2000);
+        }
     }
 
     if (document.readyState === 'loading') {

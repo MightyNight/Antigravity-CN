@@ -1424,5 +1424,16 @@
   "Fork": "创建分支 (Fork)",
   "API Keys": "API 密钥",
   "Gemini API Key": "Gemini API 密钥",
-  "Main Agent": "主智能体"
+  "Main Agent": "主智能体",
+  "Browse rules": "浏览规则",
+  "Comment (C)": "评论 (C)",
+  "Context provider unavailable": "上下文提供程序不可用",
+  "Delete all Remote Agents data": "删除所有远程智能体数据",
+  "Empty directory": "空目录",
+  "Mark Unread": "标为未读",
+  "Queue Message": "排队发送消息",
+  "Remote Agents Data": "远程智能体数据",
+  "Restore Pane": "恢复窗格",
+  "Open in Cloud": "在云端打开",
+  "Use banked reset": "使用储备重置额度"
 }

@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = "Stop"
+﻿﻿$ErrorActionPreference = "Stop"
 
 Write-Host "========================================================" -ForegroundColor Cyan
 Write-Host "   Antigravity-CN 一键在线安装脚本 (Windows)" -ForegroundColor Cyan
@@ -106,23 +106,84 @@ if ($hasGit) {
 }
 
 if (-not $fetched) {
-    $tmpZip = Join-Path $env:TEMP "Antigravity-CN-main.zip"
+    $tmpZip = Join-Path $env:TEMP "Antigravity-CN-release.zip"
     $tmpExtract = Join-Path $env:TEMP "Antigravity-CN-extract"
-    $zipUrls = @(
-        "https://github.com/MightyNight/Antigravity-CN/archive/refs/heads/main.zip",
-        "https://ghfast.top/https://github.com/MightyNight/Antigravity-CN/archive/refs/heads/main.zip"
-    )
-    foreach ($u in $zipUrls) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    try {
+        $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/MightyNight/Antigravity-CN/releases/latest" -Headers @{ "User-Agent" = "Antigravity-CN-Installer" } -TimeoutSec 15
+        $zipAsset = $rel.assets | Where-Object { $_.name -match '\.zip
+
+if (-not $fetched) {
+    Write-Host "[错误] 拉取 Antigravity-CN 仓库失败，请检查网络连接。" -ForegroundColor Red
+    exit 1
+}
+
+# 3. Install dependencies & build UI if needed
+Write-Host "[3/4] 正在安装插件依赖..." -ForegroundColor Yellow
+Push-Location $targetDir
+try {
+    & npm.cmd install --no-audit --no-fund
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "默认 npm 源较慢，正在切换 npmmirror 国内镜像重试..." -ForegroundColor Yellow
+        & npm.cmd install --no-audit --no-fund --registry=https://registry.npmmirror.com
+    }
+} catch {
+    & npm.cmd install --no-audit --no-fund --registry=https://registry.npmmirror.com
+}
+if (-not (Test-Path "app\dist\panel.html")) {
+    & npm.cmd run build
+}
+
+# 4. Inject translation
+Write-Host "[4/4] 正在执行汉化注入..." -ForegroundColor Yellow
+& node core/inject.mjs
+Pop-Location
+
+Write-Host "`n========================================================" -ForegroundColor Green
+Write-Host "  Antigravity-CN 安装与汉化完成！" -ForegroundColor Green
+Write-Host "  安装目录: $targetDir" -ForegroundColor Gray
+Write-Host "  请完全退出并重启 Antigravity 客户端即可生效。" -ForegroundColor Yellow
+Write-Host "  重启后可在左侧边栏点击「Antigravity-CN」开启自动更新与双行额度条。" -ForegroundColor Yellow
+Write-Host "========================================================" -ForegroundColor Green
+ } | Select-Object -First 1
+        $shaAsset = $rel.assets | Where-Object { $_.name -eq 'SHA256SUMS.txt' } | Select-Object -First 1
+        if ($zipAsset) {
+            if (Test-Path $tmpZip) { Remove-Item $tmpZip -Force }
+            if (Test-Path $tmpExtract) { Remove-Item $tmpExtract -Recurse -Force }
+            Invoke-WebRequest -Uri $zipAsset.browser_download_url -OutFile $tmpZip -UseBasicParsing -TimeoutSec 60
+            $hashVerified = $true
+            if ($shaAsset) {
+                $shaText = (Invoke-WebRequest -Uri $shaAsset.browser_download_url -UseBasicParsing -TimeoutSec 15).Content
+                $expectedLine = ($shaText -split "\r?\n") | Where-Object { $_ -match [regex]::Escape($zipAsset.name) } | Select-Object -First 1
+                if ($expectedLine -match '([A-Fa-f0-9]{64})') {
+                    $expectedHash = $matches[1].ToLower()
+                    $actualHash = (Get-FileHash -Path $tmpZip -Algorithm SHA256).Hash.ToLower()
+                    if ($actualHash -ne $expectedHash) {
+                        Write-Host "[警告] Release 压缩包 SHA-256 校验未通过，已放弃该下载！" -ForegroundColor Red
+                        $hashVerified = $false
+                    }
+                }
+            }
+            if ($hashVerified) {
+                Expand-Archive -Path $tmpZip -DestinationPath $tmpExtract -Force
+                $extractedSub = Get-ChildItem $tmpExtract | Where-Object { $_.PSIsContainer } | Select-Object -First 1
+                $srcRoot = if ($extractedSub -and (Test-Path (Join-Path $extractedSub.FullName "plugin.json"))) { $extractedSub.FullName } else { $tmpExtract }
+                if (Test-Path $targetDir) { Remove-Item $targetDir -Recurse -Force }
+                Move-Item $srcRoot $targetDir -Force
+                $fetched = $true
+            }
+        }
+    } catch {}
+    if (-not $fetched) {
         try {
             if (Test-Path $tmpZip) { Remove-Item $tmpZip -Force }
             if (Test-Path $tmpExtract) { Remove-Item $tmpExtract -Recurse -Force }
-            Invoke-WebRequest -Uri $u -OutFile $tmpZip -UseBasicParsing -TimeoutSec 30
+            Invoke-WebRequest -Uri "https://github.com/MightyNight/Antigravity-CN/archive/refs/heads/main.zip" -OutFile $tmpZip -UseBasicParsing -TimeoutSec 30
             Expand-Archive -Path $tmpZip -DestinationPath $tmpExtract -Force
             $extractedSub = Get-ChildItem $tmpExtract | Select-Object -First 1
             if (Test-Path $targetDir) { Remove-Item $targetDir -Recurse -Force }
             Move-Item $extractedSub.FullName $targetDir -Force
             $fetched = $true
-            break
         } catch {}
     }
     Remove-Item $tmpZip -Force -ErrorAction SilentlyContinue

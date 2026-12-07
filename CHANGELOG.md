@@ -1,5 +1,23 @@
 # 更新日志 (Changelog)
 
+## v2.3.0 (2026-12-08)
+
+### 🛡️ P0 底座安全加固、防误翻升级与在线自动更新
+- **插件在线更新检测与控制中心一键自动更新**：
+  - 集成标准化 `scripts/check-update.mjs` 与 `hooks.json`（`SessionStart` 24 小时节流缓存、4 秒超时、离线静默降级、GitHub API 限流 Atom 兜底、支持 `DISABLE_UPDATE_CHECK=1`）；
+  - 控制面板顶部新增插件版本徽章与更新提示条，支持「检查插件更新」与「一键更新插件」（干净 Git 仓 `git pull --ff-only` / Release ZIP 强制 `SHA256SUMS.txt` 校验覆盖并保留 `.data/`），更新后已汉化状态自动重注新版词库。
+- **底座安全与防降级机制（P0-1 / P0-2）**：
+  - `core/inject.mjs` 新增官方 `pending` 更新期熔断、macOS 只读 Electron Fuse 检测、备份元数据 `.data/backup-meta.json`（版本 + SHA-256）以及先打包校验再原子替换写入 `app.asar`（移除临时调试通道 `agy-cn:quota-debug`）；
+  - `core/restore.mjs` 新增跨版本防降级门禁（官方已更新纯净包不再倒灌旧备份，还原前严格比对版本与 SHA-256），并将逆向还原升级为全面恢复 `preload.js`、`menu.js`、`ipcHandlers.js`、`wizardHtml.js`、`updater.js`、`tray.js`、`main.js`；
+  - `server/i18n-core.mjs` 移除 Windows `taskkill /F` 暴力强杀（改为温和退出 + 8 秒轮询等待，保护 `language_server` WAL 会话库），修复 Linux `pkill -f` 误杀，并将 `Auto-Sync` 合并为单次重打包；
+  - `server/index.mjs` 切换中英文、额度条与漏词捕获开关彻底告别重打包，纯运行时配置即时生效。
+- **防误翻堵漏、微任务热切与 ToS 合规降噪（P0-3 / P0-4）**：
+  - `core/runtime-engine.js` 补齐 `[data-markdown-root]`、Diff、代码查看器、文件树、项目卡片与 `.google-symbols` 图标字体隔离；豁免 `aria-label="Cancel"` 并跳过无 `value` `<option>`；移除 `3D`/`2m` 等高危裸时间正则；
+  - 升级 `MutationObserver` 为支持 `attributes` + `queueMicrotask` 6ms 时间切片批处理，并基于原文 `WeakMap` 实现 **零重启中英实时热切换**；
+  - 左下角双行额度条 **优先展示 5 小时额度**（满额缺失 `resetTime` 时不显示 `--`），并将自动刷新改为低频读取本地缓存（`forceRefresh: false`，仅手动点击 `↻` 按需强刷），消除高频轮询风险；
+  - `install.ps1` 移除无校验第三方反代 `ghfast.top`，改为优先校验 GitHub Release `SHA256SUMS.txt`。
+- **对抗性审查升级至 43/43**：新增防误翻容器、裸时间正则、`Cancel` 豁免、无 `value` `<option>`、零重启热还原及防降级校验回归测试，并补充 `Open in Cloud`、`Use banked reset` 等 11 条固定界面词条（核心词库 1,437 条）。
+
 ## v2.2.4 (2026-12-07)
 
 ### 🐛 实时额度同步修复与输入框命令保护

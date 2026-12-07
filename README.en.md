@@ -16,7 +16,8 @@ Bundles an **MCP App sidebar control center + `SessionStart` hook + native Skill
 Google Antigravity's English-only Settings (permission presets, Orchestrator models, shortcuts, browser rules, and workspace policies) can slow down fine-grained configuration for Chinese users. What started as a simple patch script quickly ran into real-world hurdles: **silent client updates wiping translations, aggressive replacements breaking SSE chat streams, and React split text nodes slipping past static dictionaries**.
 
 Unlike one-off regex patchers, **Antigravity-CN** packages those lessons into a complete native **Antigravity Plugin**:
-- Strictly isolates chat messages, code blocks, editors, and terminals, backed by a **31-test adversarial review suite** and **SHA-256 lossless restoration**;
+- **Zero Account Risk & Offline-First**: Never reads OAuth credentials, switches accounts, or proxies traffic. The optional quota widget reads local cache by default and only refreshes upstream on manual click.
+- Strictly isolates chat messages, code blocks, editors, and terminals, backed by a **43-test adversarial review suite** and **SHA-256 lossless restoration**;
 - Combines an **MCP App sidebar panel + `SessionStart` hook** to detect official updates and re-apply patches automatically, alongside a **0-Token dual-row quota progress bar** (Gemini / Claude) above Settings;
 - Pairs a live frontend bundle scanner (`/main.js`) with the bundled `antigravity-cn` Skill so localization evolves smoothly with every Antigravity release (verified on **Antigravity v2.38.0**).
 
@@ -72,11 +73,11 @@ curl -fsSL https://raw.githubusercontent.com/MightyNight/Antigravity-CN/main/ins
 
 ### Method 2: Portable Release Package (No CLI Needed)
 
-1. Download `Antigravity-CN-v2.2.4.zip` from [**Latest Releases**](https://github.com/MightyNight/Antigravity-CN/releases/latest);
+1. Download `Antigravity-CN-v2.3.0.zip` from [**Latest Releases**](https://github.com/MightyNight/Antigravity-CN/releases/latest);
 2. Extract the archive and double-click **`一键安装.bat`** (auto-installs Node.js if missing, installs dependencies, and applies the initial patch);
 3. **Fully quit and restart Antigravity** (on Windows, right-click the system tray icon to quit first).
 
-> 🍎 **macOS Note**: Because `app.asar` is patched on disk, if macOS reports a signature change or keychain prompt, run `codesign --force --deep --sign - /Applications/Antigravity.app` before relaunching.
+> 🍎 **macOS Note**: Because `app.asar` is patched on disk, if ASAR integrity validation is enabled, running ad-hoc `codesign --force --deep --sign -` will break Apple notarization and prevent official ShipIt auto-updates. `inject.mjs` performs a read-only Fuse check and warns before patching.
 
 ### Method 3: Manual Git Clone
 
@@ -96,7 +97,16 @@ npm run inject
 2. Toggle the switches as needed:
    - **Auto-Sync**: Automatically re-applies localization after silent client updates.
    - **Left Sidebar Quota Bar**: Shows real-time Gemini / Claude remaining quota above Settings.
-3. Whenever a patch is written, click **「🔄 重启 Antigravity」** (click twice within 5s to confirm) to reload cleanly.
+3. Whenever `app.asar` is patched, click **「🔄 重启生效」** (click twice within 5s to confirm). Toggling **Enable Chinese UI** or **Left Sidebar Quota Bar** takes effect live without restarting.
+
+### 🔄 Check & Apply Plugin Updates
+- **One-Click Panel Update**: The sidebar panel silently checks GitHub Releases every 24h (offline-safe). When a newer version is found, click **「⬆️ 一键更新插件」** in the top banner to safely update (`git pull --ff-only` or SHA-256 verified Release ZIP) and re-inject automatically.
+- **CLI & Opt-out**:
+  ```bash
+  node scripts/check-update.mjs           # Check for updates
+  node scripts/check-update.mjs --apply   # Apply safe update
+  DISABLE_UPDATE_CHECK=1                  # Disable online update checks
+  ```
 
 ---
 
@@ -105,7 +115,7 @@ npm run inject
 ```bash
 npm run inject   # Unpack and inject localization into app.asar
 npm run scan     # Scan native files, SKILL.md, plugin.json, and live /main.js
-npm run review   # Run all 31 adversarial tests (including SHA-256 round-trip)
+npm run review   # Run all 43 adversarial tests (including SHA-256 round-trip)
 npm run restore  # Restore official unpatched English app.asar
 ```
 

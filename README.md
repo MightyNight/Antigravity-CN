@@ -16,7 +16,8 @@
 Google Antigravity 的全英文 Settings（权限模式、编排器模型、快捷键、浏览器策略、工作区规则）对日常高效理解与精细调参存在一定门槛。最初只是想写个小脚本翻译设置页，但在实际使用中接连踩过**官方静默更新覆盖补丁、误替换通信字段导致对话假死、React 拆分节点与动态后缀漏翻**等坑。
 
 与市面上“一次性静态正则替换脚本”不同，**Antigravity-CN** 将这些实践工程化沉淀为完整的 **Antigravity 原生插件（Plugin）**：
-- 严格隔离聊天正文、代码块与通信流，内置 **31 项对抗性审查**与当前版本 **SHA-256 无损还原**；
+- 严格隔离聊天正文、代码块与通信流，内置 **43 项对抗性审查**与当前版本 **SHA-256 无损还原**；
+- **纯本地离线 · 零账号风险**：不提取 OAuth Token、不做多账号切换或免 TUN 代理；双行额度条默认仅读取本地缓存（仅手动点击刷新才按需刷新），绝不高频轮询私有接口。
 - 通过 **MCP App 侧边栏图形面板 + `SessionStart` 钩子**，在官方升级后自动检测并重注补丁，同时内置 **0 Token 左侧栏双行额度进度条**（实时显示 Gemini / Claude 剩余额度）；
 - 配合实时前端主包（`/main.js`）增量扫描器与原生 `antigravity-cn` Skill，让本地化可随客户端版本持续自愈演进（已适配 **Antigravity v2.38.0**）。
 
@@ -72,11 +73,11 @@ curl -fsSL https://raw.githubusercontent.com/MightyNight/Antigravity-CN/main/ins
 
 ### 方式二：下载一键安装包（免命令行）
 
-1. 前往 [**Releases 最新版本页**](https://github.com/MightyNight/Antigravity-CN/releases/latest) 下载 `Antigravity-CN-v2.2.4.zip`；
+1. 前往 [**Releases 最新版本页**](https://github.com/MightyNight/Antigravity-CN/releases/latest) 下载 `Antigravity-CN-v2.3.0.zip`；
 2. 解压后，双击运行文件夹内的 **`一键安装.bat`**（自动检测并补装 Node.js、复制到插件目录、安装依赖并完成首次汉化注入）；
 3. **完全退出并重启 Antigravity**（Windows 请在右下角托盘右键退出后重开）。
 
-> 🍎 **macOS 提示**：由于本方案会向 `app.asar` 注入汉化代码，macOS 下若系统提示应用签名变更或需要重新授权钥匙串（Keychain），可在终端执行 `codesign --force --deep --sign - /Applications/Antigravity.app` 后再打开。
+> 🍎 **macOS 提示**：由于会向 `app.asar` 注入汉化代码，若您开启了 ASAR 完整性校验，请注意盲目执行 `codesign --force --deep --sign -` 会破坏官方 Apple 公证签名并导致应用内自动更新（ShipIt）验签失败；注入脚本会自动进行只读 Fuse 检测并给出提示。
 
 ### 方式三：手动克隆安装
 
@@ -96,7 +97,16 @@ npm run inject
 2. 按需开启开关：
    - **自动检查更新并覆盖应用（Auto-Sync）**：以后官方静默更新也不怕失效。
    - **左侧栏底部额度显示（双行进度条）**：在「设置」上方实时查看 Gemini / Claude 剩余额度与重置倒计时。
-3. 当界面写入新补丁后，直接点击面板中的 **「🔄 重启 Antigravity」**（二次点击确认）即可自动重启生效。
+3. 当写入新词库补丁后，点击面板中的 **「🔄 重启生效」**（二次点击确认）即可；日常切换 **「启用中文界面」** 与 **「左侧栏双行额度条」** 均支持免重启实时热生效。
+
+### 🔄 检查与更新插件
+- **控制中心一键更新**：侧边栏控制中心每 24 小时静默检查一次 GitHub 新版本，检测到更新后会在顶部显示提示条，点击 **「⬆️ 一键更新插件」** 即可完成安全更新（干净 Git 仓走 `git pull --ff-only`，ZIP 安装走 `SHA256SUMS.txt` 校验覆盖）并自动重注词库。
+- **命令行更新 / 关闭提醒**：
+  ```bash
+  node scripts/check-update.mjs           # 检查是否有新版本
+  node scripts/check-update.mjs --apply   # 立即安全更新插件
+  DISABLE_UPDATE_CHECK=1                  # 设置环境变量可关闭自动更新检测
+  ```
 
 ---
 

@@ -14,6 +14,7 @@ export function readConfig(dataDir) {
     showQuotaWidget: false,
     enableTranslation: true,
     collectMissedUi: true,
+    pluginUpdateMode: 'notify',
   };
   try {
     if (fs.existsSync(configFile)) {
@@ -98,9 +99,15 @@ export function getStatus(dataDirArg) {
   const userSkillCount = countJsonEntries(paths.userSkillPrefixesFile, true);
   const runtimeMissedCount = countJsonEntries(paths.runtimeMissedFile, true);
   const nodeMajor = Number(String(process.versions.node || '0').split('.')[0]) || 0;
+  let pluginVersion = '';
+  try {
+    const pj = JSON.parse(fs.readFileSync(path.join(paths.pluginRoot, 'plugin.json'), 'utf8'));
+    if (pj?.version) pluginVersion = String(pj.version).trim();
+  } catch {}
 
   return {
     appVersion,
+    pluginVersion,
     stampedVersion,
     isInjected,
     hasBackup,
@@ -109,6 +116,7 @@ export function getStatus(dataDirArg) {
     showQuotaWidget: Boolean(cfg.showQuotaWidget),
     enableTranslation: cfg.enableTranslation !== false,
     collectMissedUi: cfg.collectMissedUi !== false,
+    pluginUpdateMode: ['notify', 'silent', 'off'].includes(cfg.pluginUpdateMode) ? cfg.pluginUpdateMode : 'notify',
     lastAutoSync: state.lastAutoSync || null,
     untranslatedReport,
     envHealth: {
@@ -184,6 +192,18 @@ export function autoSyncIfNeeded({ dataDirArg, force = false } = {}) {
     };
   }
 
+  let scanRes = runScript('scan.mjs', paths.dataDir);
+  let statusAfterScan = getStatus(paths.dataDir);
+  let untranslatedCount = statusAfterScan.untranslatedReport?.untranslatedCount ?? 0;
+  let autoTranslateLog = '';
+
+  if (untranslatedCount > 0) {
+    const trRes = runScript('auto-translate.mjs', paths.dataDir);
+    if (trRes.ok) {
+      autoTranslateLog = trRes.output;
+    }
+  }
+
   const injectRes = runScript('inject.mjs', paths.dataDir);
   if (!injectRes.ok) {
     const syncRecord = {
@@ -200,21 +220,9 @@ export function autoSyncIfNeeded({ dataDirArg, force = false } = {}) {
     };
   }
 
-  let scanRes = runScript('scan.mjs', paths.dataDir);
-  let statusAfter = getStatus(paths.dataDir);
-  let untranslatedCount = statusAfter.untranslatedReport?.untranslatedCount ?? 0;
-  let autoTranslateLog = '';
-
-  if (untranslatedCount > 0) {
-    const trRes = runScript('auto-translate.mjs', paths.dataDir);
-    if (trRes.ok) {
-      autoTranslateLog = trRes.output;
-      runScript('inject.mjs', paths.dataDir);
-      scanRes = runScript('scan.mjs', paths.dataDir);
-      statusAfter = getStatus(paths.dataDir);
-      untranslatedCount = statusAfter.untranslatedReport?.untranslatedCount ?? 0;
-    }
-  }
+  scanRes = runScript('scan.mjs', paths.dataDir);
+  const statusAfter = getStatus(paths.dataDir);
+  untranslatedCount = statusAfter.untranslatedReport?.untranslatedCount ?? 0;
 
   const syncRecord = {
     timestamp: new Date().toISOString(),
@@ -258,23 +266,34 @@ export function scheduleRestart(dataDirArg) {
   const restartScript = `
     const { execSync, spawn } = require('child_process');
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    function isWinRunning() {
+      try {
+        const out = execSync('tasklist /FI "IMAGENAME eq Antigravity.exe" /NH', { encoding: 'utf8', windowsHide: true });
+        return /Antigravity\\.exe/i.test(out);
+      } catch {
+        return false;
+      }
+    }
     (async () => {
       await sleep(1200);
       if (process.platform === 'win32') {
         try { execSync('taskkill /IM Antigravity.exe', { stdio: 'ignore', windowsHide: true }); } catch {}
-        await sleep(1500);
-        try { execSync('taskkill /F /IM Antigravity.exe', { stdio: 'ignore', windowsHide: true }); } catch {}
-        await sleep(800);
+        let exited = false;
+        for (let i = 0; i < 16; i++) {
+          await sleep(500);
+          if (!isWinRunning()) { exited = true; break; }
+        }
+        if (!exited) return;
         const child = spawn(${JSON.stringify(exePath)}, [], { detached: true, stdio: 'ignore' });
         child.unref();
       } else if (process.platform === 'darwin') {
         try { execSync("osascript -e 'quit app \\"Antigravity\\"'", { stdio: 'ignore' }); } catch {}
-        await sleep(2000);
+        await sleep(2500);
         const child = spawn('open', ['-a', 'Antigravity'], { detached: true, stdio: 'ignore' });
         child.unref();
       } else {
-        try { execSync('pkill -f antigravity', { stdio: 'ignore' }); } catch {}
-        await sleep(1500);
+        try { execSync('pkill -x antigravity', { stdio: 'ignore' }); } catch {}
+        await sleep(2000);
         const child = spawn(${JSON.stringify(exePath)}, [], { detached: true, stdio: 'ignore' });
         child.unref();
       }

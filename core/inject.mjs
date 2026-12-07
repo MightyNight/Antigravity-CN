@@ -1,6 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import crypto from 'crypto';
 import { execFileSync } from 'child_process';
 import { pathToFileURL } from 'url';
 import * as asar from '@electron/asar';
@@ -104,6 +105,112 @@ export function buildInjectionCode(coreDir = resolvePaths().coreDir, dataDir = r
   return code;
 }
 
+export function computeFileSha256(filePath) {
+  const hash = crypto.createHash('sha256');
+  hash.update(fs.readFileSync(filePath));
+  return hash.digest('hex');
+}
+
+export function readAsarPackageVersion(asarPath) {
+  try {
+    if (!fs.existsSync(asarPath)) return '';
+    asar.uncacheAll();
+    const pkg = JSON.parse(asar.extractFile(asarPath, 'package.json').toString('utf8'));
+    return pkg?.version ? String(pkg.version).trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+function checkPendingUpdate(appDir) {
+  const candidates = [
+    path.join(path.dirname(appDir), 'pending'),
+    path.join(appDir, '..', 'antigravity-updater', 'pending'),
+    path.join(appDir, 'pending'),
+  ];
+  for (const dir of candidates) {
+    try {
+      if (fs.existsSync(dir)) {
+        const entries = fs.readdirSync(dir);
+        if (entries.length > 0) {
+          throw new Error(`检测到官方客户端存在待安装更新 (${dir})，为防止包损坏已中止写入。请先完成官方更新或重启后再执行汉化。`);
+        }
+      }
+    } catch (err) {
+      if (err.message.includes('待安装更新')) throw err;
+    }
+  }
+}
+
+function checkMacOsAsarFuse(appDir) {
+  if (process.platform !== 'darwin') return;
+  const fwPath = path.join(appDir, 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework');
+  if (!fs.existsSync(fwPath)) return;
+  try {
+    const buf = fs.readFileSync(fwPath);
+    const sentinel = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX');
+    const idx = buf.indexOf(sentinel);
+    if (idx !== -1) {
+      // Electron Fuse v1: sentinel + 1(version) + 1(count) + flags; index 6 = EnableEmbeddedAsarIntegrityValidation
+      const offset = idx + sentinel.length + 2 + 6;
+      if (offset < buf.length && buf[offset] === 0x31) {
+        console.warn('⚠️  [macOS Fuse 提醒] 检测到 Electron Framework 启用了 ASAR 完整性校验 (EnableEmbeddedAsarIntegrityValidation)。');
+        console.warn('    请勿直接对官方主程序执行 codesign --force --deep --sign -，以免破坏 Google 公证签名导致自动更新失败。');
+      }
+    }
+  } catch {}
+}
+
+export const NATIVE_PATCH_TABLES = {
+  'menu.js': {
+    "label: 'New Window'": "label: '新建窗口'",
+    "label: 'Docs'": "label: '帮助文档'",
+    "label: 'Connect to WSL'": "label: '连接到 WSL'",
+    "label: 'Reopen Locally'": "label: '在本地重新打开'",
+    "label: item.label || 'Zoom In'": "label: item.label || '放大'",
+    "label: item.label || 'Zoom Out'": "label: item.label || '缩小'",
+    "label: item.label || 'Actual Size'": "label: item.label || '实际大小'",
+    "label: 'Zoom In'": "label: '放大'",
+    "label: 'Zoom Out'": "label: '缩小'",
+    "label: 'Actual Size'": "label: '实际大小'",
+  },
+  'ideInstall/wizardHtml.js': {
+    '<title>Welcome to Antigravity</title>': '<title>欢迎使用 Antigravity</title>',
+    'Setting up…': '正在初始化配置…',
+    'Welcome to the new Antigravity!': '欢迎使用全新 Antigravity！',
+    "Antigravity has been redesigned to put agents first with new capabilities. If you'd still like a code editor, you can download it as a separate app named <b>Antigravity IDE</b>.":
+      'Antigravity 经过全新设计，以智能体为核心并带来了强大的新能力。如果您仍需要代码编辑器，可以作为名为 <b>Antigravity IDE</b> 的独立应用进行下载。',
+    'Download the Antigravity IDE': '下载 Antigravity IDE',
+    'Explore the new Antigravity': '探索全新 Antigravity',
+  },
+  'ipcHandlers.js': {
+    "'Cannot open folder'": "'无法打开文件夹'",
+    "'Folder is on the Windows filesystem'": "'文件夹位于 Windows 文件系统上'",
+    "'Open workspace'": "'打开工作区'",
+    "'Open workspaces'": "'打开工作区'",
+    "'Select Download Folder'": "'选择下载文件夹'",
+  },
+  'updater.js': {
+    "title: 'Check for Updates'": "title: '检查更新'",
+    "message: 'No updates available'": "message: '当前已是最新版本，暂无可用更新'",
+    "buttons: ['OK']": "buttons: ['确定']",
+  },
+  'tray.js': {
+    "'No agents running'": "'没有运行中的智能体'",
+    "' agent'": "' 个智能体'",
+    "' agents'": "' 个智能体'",
+    "' running'": "' 正在运行'",
+  },
+  'main.js': {
+    'label: `Open ${electron_1.app.getName()}`': 'label: `打开 ${electron_1.app.getName()}`',
+    "label: 'Quit'": "label: '退出'",
+    "title: 'Confirm Quit'": "title: '确认退出'",
+    "message: 'Are you sure you want to quit?'": "message: '确定要退出吗？'",
+    "title: 'WSL distro not found'": "title: '未找到 WSL 发行版'",
+    "label: 'No agents running'": "label: '没有运行中的智能体'",
+  },
+};
+
 function replaceInFile(filePath, replacements) {
   if (!fs.existsSync(filePath)) return false;
   let content = fs.readFileSync(filePath, 'utf8');
@@ -193,19 +300,6 @@ const IPC_HELPER = `// --- Antigravity I18n IPC ---
                 fsMod.writeFileSync(missedPath, JSON.stringify(Array.from(merged), null, 2), 'utf8');
             } catch (e) {}
         });
-        var lastQuotaDebugAt = 0;
-        ipcMain.on('agy-cn:quota-debug', function(_ev, payload) {
-            try {
-                var now = Date.now();
-                if (now - lastQuotaDebugAt < 600000) return;
-                if (!payload || typeof payload !== 'object') return;
-                lastQuotaDebugAt = now;
-                var dataDir = getDataDir();
-                fsMod.mkdirSync(dataDir, { recursive: true });
-                var dbgPath = pathMod.join(dataDir, 'quota-debug.json');
-                fsMod.writeFileSync(dbgPath, JSON.stringify(payload, null, 2), 'utf8');
-            } catch (e) {}
-        });
     } catch (e) {}
 })();
 // --- End I18n IPC ---`;
@@ -236,37 +330,11 @@ function patchNativeFiles(distDir) {
     fs.writeFileSync(menuJsPath, menuJsContent, 'utf8');
     console.log('      ✓ 已更新原生顶部菜单汉化逻辑: menu.js');
 
-    replaceInFile(menuJsPath, {
-      "label: 'New Window'": "label: '新建窗口'",
-      "label: 'Docs'": "label: '帮助文档'",
-      "label: 'Connect to WSL'": "label: '连接到 WSL'",
-      "label: 'Reopen Locally'": "label: '在本地重新打开'",
-      "label: item.label || 'Zoom In'": "label: item.label || '放大'",
-      "label: item.label || 'Zoom Out'": "label: item.label || '缩小'",
-      "label: item.label || 'Actual Size'": "label: item.label || '实际大小'",
-      "label: 'Zoom In'": "label: '放大'",
-      "label: 'Zoom Out'": "label: '缩小'",
-      "label: 'Actual Size'": "label: '实际大小'",
-    });
+    replaceInFile(menuJsPath, NATIVE_PATCH_TABLES['menu.js']);
   }
 
-  replaceInFile(path.join(distDir, 'ideInstall', 'wizardHtml.js'), {
-    '<title>Welcome to Antigravity</title>': '<title>欢迎使用 Antigravity</title>',
-    'Setting up…': '正在初始化配置…',
-    'Welcome to the new Antigravity!': '欢迎使用全新 Antigravity！',
-    "Antigravity has been redesigned to put agents first with new capabilities. If you'd still like a code editor, you can download it as a separate app named <b>Antigravity IDE</b>.":
-      'Antigravity 经过全新设计，以智能体为核心并带来了强大的新能力。如果您仍需要代码编辑器，可以作为名为 <b>Antigravity IDE</b> 的独立应用进行下载。',
-    'Download the Antigravity IDE': '下载 Antigravity IDE',
-    'Explore the new Antigravity': '探索全新 Antigravity',
-  });
-
-  replaceInFile(path.join(distDir, 'ipcHandlers.js'), {
-    "'Cannot open folder'": "'无法打开文件夹'",
-    "'Folder is on the Windows filesystem'": "'文件夹位于 Windows 文件系统上'",
-    "'Open workspace'": "'打开工作区'",
-    "'Open workspaces'": "'打开工作区'",
-    "'Select Download Folder'": "'选择下载文件夹'",
-  });
+  replaceInFile(path.join(distDir, 'ideInstall', 'wizardHtml.js'), NATIVE_PATCH_TABLES['ideInstall/wizardHtml.js']);
+  replaceInFile(path.join(distDir, 'ipcHandlers.js'), NATIVE_PATCH_TABLES['ipcHandlers.js']);
 
   const ipcPath = path.join(distDir, 'ipcHandlers.js');
   if (fs.existsSync(ipcPath)) {
@@ -279,27 +347,9 @@ function patchNativeFiles(distDir) {
     console.log('      ✓ 已注入沙箱跨进程配置/漏词桥接: ipcHandlers.js');
   }
 
-  replaceInFile(path.join(distDir, 'updater.js'), {
-    "title: 'Check for Updates'": "title: '检查更新'",
-    "message: 'No updates available'": "message: '当前已是最新版本，暂无可用更新'",
-    "buttons: ['OK']": "buttons: ['确定']",
-  });
-
-  replaceInFile(path.join(distDir, 'tray.js'), {
-    "'No agents running'": "'没有运行中的智能体'",
-    "' agent'": "' 个智能体'",
-    "' agents'": "' 个智能体'",
-    "' running'": "' 正在运行'",
-  });
-
-  replaceInFile(path.join(distDir, 'main.js'), {
-    'label: `Open ${electron_1.app.getName()}`': 'label: `打开 ${electron_1.app.getName()}`',
-    "label: 'Quit'": "label: '退出'",
-    "title: 'Confirm Quit'": "title: '确认退出'",
-    "message: 'Are you sure you want to quit?'": "message: '确定要退出吗？'",
-    "title: 'WSL distro not found'": "title: '未找到 WSL 发行版'",
-    "label: 'No agents running'": "label: '没有运行中的智能体'",
-  });
+  replaceInFile(path.join(distDir, 'updater.js'), NATIVE_PATCH_TABLES['updater.js']);
+  replaceInFile(path.join(distDir, 'tray.js'), NATIVE_PATCH_TABLES['tray.js']);
+  replaceInFile(path.join(distDir, 'main.js'), NATIVE_PATCH_TABLES['main.js']);
 }
 
 export async function injectTranslation(dataDirArg) {
@@ -308,7 +358,11 @@ export async function injectTranslation(dataDirArg) {
     throw new Error(`未找到客户端文件: ${paths.asarFile}`);
   }
 
+  checkPendingUpdate(paths.appDir);
+  checkMacOsAsarFuse(paths.appDir);
+
   const unpackDir = path.join(os.tmpdir(), `antigravity-i18n-unpack-${process.pid}-${Date.now()}`);
+  const tmpAsar = `${paths.asarFile}.tmp.${process.pid}`;
   console.log('=== 开始 Antigravity 全量汉化优化与注入 ===\n');
 
   try {
@@ -324,6 +378,14 @@ export async function injectTranslation(dataDirArg) {
     if (!isAlreadyPatched) {
       console.log('[2/6] 检测到全新官方版本，正在备份原始 app.asar 为 app.asar.bak...');
       fs.copyFileSync(paths.asarFile, paths.backupFile);
+      const appVer = readAsarPackageVersion(paths.backupFile) || readAppVersion(paths, asar);
+      const origHash = computeFileSha256(paths.backupFile);
+      const bakStat = fs.statSync(paths.backupFile);
+      fs.writeFileSync(
+        paths.backupMetaFile,
+        JSON.stringify({ appVersion: appVer, originalSha256: origHash, size: bakStat.size, createdAt: new Date().toISOString() }, null, 2),
+        'utf8'
+      );
     } else {
       console.log('[2/6] 检测到当前版本已含汉化，正在以纯净状态更新为最新词库...');
     }
@@ -359,14 +421,34 @@ export async function injectTranslation(dataDirArg) {
       console.log('      ✓ ipcHandlers.js 语法检查通过！');
     }
 
-    console.log('[6/6] 正在重新打包 app.asar...');
+    console.log('[6/6] 正在原子重新打包 app.asar...');
     const unpackGlob = resolveUnpackGlob(paths.unpackedDir);
     await asar.createPackageWithOptions(
       unpackDir,
-      paths.asarFile,
+      tmpAsar,
       unpackGlob ? { unpack: unpackGlob } : {}
     );
+    const tmpStat = fs.statSync(tmpAsar);
+    if (tmpStat.size < 1_000_000) {
+      throw new Error(`生成的临时 app.asar 体积异常 (${tmpStat.size} bytes)，已中止替换！`);
+    }
     asar.uncacheAll();
+    try {
+      fs.renameSync(tmpAsar, paths.asarFile);
+    } catch (renameErr) {
+      if (renameErr && (renameErr.code === 'EBUSY' || renameErr.code === 'EPERM')) {
+        try {
+          fs.copyFileSync(tmpAsar, paths.asarFile);
+        } catch (copyErr) {
+          if (copyErr && (copyErr.code === 'EBUSY' || copyErr.code === 'EPERM')) {
+            throw new Error('app.asar 正在被系统占用，请先关闭 Antigravity 客户端后重试，原文件未受损坏。');
+          }
+          throw copyErr;
+        }
+      } else {
+        throw renameErr;
+      }
+    }
 
     const appVersion = readAppVersion(paths, asar);
     let prevState = {};
@@ -386,6 +468,9 @@ export async function injectTranslation(dataDirArg) {
     console.log('========================================');
   } finally {
     asar.uncacheAll();
+    if (fs.existsSync(tmpAsar)) {
+      try { fs.rmSync(tmpAsar, { force: true }); } catch {}
+    }
     if (fs.existsSync(unpackDir)) {
       fs.rmSync(unpackDir, { recursive: true, force: true });
     }

@@ -11,5 +11,18 @@
         ]
       }
     ]
+  },
+  "antigravity-cn-update-check": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/scripts/check-update.mjs\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
   }
 }

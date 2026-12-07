@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { execFileSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -33,7 +34,7 @@ const panelHtmlPath = path.join(rootDir, 'app', 'dist', 'panel.html');
 
 const server = new McpServer({
   name: 'Antigravity-CN',
-  version: '2.2.4',
+  version: '2.3.0',
 });
 
 registerAppResource(
@@ -119,49 +120,43 @@ registerAppTool(
       showQuotaWidget: z.boolean().optional(),
       enableTranslation: z.boolean().optional(),
       collectMissedUi: z.boolean().optional(),
+      pluginUpdateMode: z.enum(['notify', 'silent', 'off']).optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
   },
-  async ({ autoCheckAndApply, showQuotaWidget, enableTranslation, collectMissedUi }) => {
+  async ({ autoCheckAndApply, showQuotaWidget, enableTranslation, collectMissedUi, pluginUpdateMode }) => {
     const { dataDir } = resolvePaths(dataDirArg);
     const patch = {};
     if (typeof autoCheckAndApply === 'boolean') patch.autoCheckAndApply = autoCheckAndApply;
     if (typeof showQuotaWidget === 'boolean') patch.showQuotaWidget = showQuotaWidget;
     if (typeof enableTranslation === 'boolean') patch.enableTranslation = enableTranslation;
     if (typeof collectMissedUi === 'boolean') patch.collectMissedUi = collectMissedUi;
+    if (pluginUpdateMode) patch.pluginUpdateMode = pluginUpdateMode;
     writeConfig(dataDir, patch);
 
-    let status = getStatus(dataDirArg);
-    let restartRequired = false;
+    const status = getStatus(dataDirArg);
     const logs = [];
     if (typeof autoCheckAndApply === 'boolean') {
       logs.push(`已${autoCheckAndApply ? '开启' : '关闭'}「自动检查更新并覆盖应用」。`);
     }
     if (typeof showQuotaWidget === 'boolean') {
-      logs.push(`已${showQuotaWidget ? '开启' : '关闭'}「左侧栏底部额度显示（双行进度条）」。`);
+      logs.push(`已${showQuotaWidget ? '开启' : '关闭'}「左侧栏底部额度显示（双行进度条）」，约 1.5 秒内实时生效（无需重启）。`);
     }
     if (typeof enableTranslation === 'boolean') {
-      logs.push(`已${enableTranslation ? '启用' : '暂停'}「中文界面翻译（免还原切换中/英文）」，刷新窗口（Ctrl+R）或重启即可切换。`);
+      logs.push(`已${enableTranslation ? '启用' : '暂停'}「中文界面翻译（免还原实时热切换）」，约 2 秒内原地切换（无需重启）。`);
     }
     if (typeof collectMissedUi === 'boolean') {
-      logs.push(`已${collectMissedUi ? '开启' : '关闭'}「运行期漏词精准捕获（随用随补）」。`);
+      logs.push(`已${collectMissedUi ? '开启' : '关闭'}「运行期漏词精准捕获（随用随补）」，已实时生效。`);
     }
-    if (
-      status.isInjected &&
-      (typeof showQuotaWidget === 'boolean' || typeof enableTranslation === 'boolean' || typeof collectMissedUi === 'boolean')
-    ) {
-      const res = runScript('inject.mjs', dataDirArg);
-      status = getStatus(dataDirArg);
-      if (res.ok) {
-        restartRequired = true;
-      }
+    if (pluginUpdateMode) {
+      logs.push(`已将「插件在线更新提醒」设为：${pluginUpdateMode === 'off' ? '关闭' : pluginUpdateMode === 'silent' ? '静默自动更新' : '通知提醒'}。`);
     }
 
     return {
       content: [{ type: 'text', text: JSON.stringify(patch) }],
       structuredContent: {
         status,
-        restartRequired,
+        restartRequired: false,
         log: logs.join('\n'),
       },
     };
@@ -374,6 +369,109 @@ registerAppTool(
       structuredContent: {
         status,
         log: res.output,
+      },
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'check_plugin_update',
+  {
+    title: '检查插件在线更新',
+    description: '检测 GitHub 上 Antigravity-CN 插件是否有新版本（默认 24 小时缓存，离线静默降级）。',
+    inputSchema: {
+      force: z.boolean().optional(),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async ({ force = false }) => {
+    const status = getStatus(dataDirArg);
+    const scriptPath = path.join(rootDir, 'scripts', 'check-update.mjs');
+    const cliArgs = [scriptPath, '--json', '--mode', status.pluginUpdateMode || 'notify'];
+    if (force) cliArgs.push('--force');
+    let updateInfo = { status: 'offline_or_skipped', hasUpdate: false, updated: false };
+    try {
+      const stdout = execFileSync(process.execPath, cliArgs, {
+        cwd: rootDir,
+        encoding: 'utf8',
+        timeout: 10000,
+      }).trim();
+      if (stdout) updateInfo = JSON.parse(stdout);
+    } catch {}
+    const logMsg = updateInfo.hasUpdate
+      ? `发现插件新版本：v${updateInfo.currentVersion} -> v${updateInfo.latestVersion}`
+      : force
+        ? (updateInfo.status === 'offline_or_skipped' ? '在线检查更新失败（网络不可达或离线），已跳过。' : `当前插件已是最新版本 (v${updateInfo.currentVersion || status.pluginVersion || '未知'})。`)
+        : undefined;
+    return {
+      isError: false,
+      content: [{ type: 'text', text: JSON.stringify(updateInfo) }],
+      structuredContent: {
+        status,
+        updateInfo,
+        ...(logMsg ? { log: logMsg } : {}),
+      },
+    };
+  }
+);
+
+registerAppTool(
+  server,
+  'apply_plugin_update',
+  {
+    title: '一键更新插件并重新应用',
+    description: '执行安全在线更新（干净 Git 仓 git pull --ff-only 或 Release ZIP SHA-256 校验覆盖），并在已汉化时自动重注最新词库。',
+    inputSchema: {},
+    _meta: { ui: { visibility: ['app'] } },
+  },
+  async () => {
+    const scriptPath = path.join(rootDir, 'scripts', 'check-update.mjs');
+    let updateInfo = { status: 'offline_or_skipped', hasUpdate: false, updated: false, message: '' };
+    const logs = [];
+    try {
+      const stdout = execFileSync(process.execPath, [scriptPath, '--apply', '--json'], {
+        cwd: rootDir,
+        encoding: 'utf8',
+        timeout: 45000,
+      }).trim();
+      if (stdout) updateInfo = JSON.parse(stdout);
+    } catch (err) {
+      logs.push(`在线更新执行异常: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    let status = getStatus(dataDirArg);
+    let restartRequired = false;
+    if (updateInfo.updated) {
+      logs.push(`✅ 插件已更新至 v${updateInfo.latestVersion}！`);
+      if (status.isInjected) {
+        logs.push('正在将新版词库与引擎重新注入 app.asar...');
+        const injectRes = runScript('inject.mjs', dataDirArg);
+        runScript('scan.mjs', dataDirArg);
+        status = getStatus(dataDirArg);
+        if (injectRes.ok) {
+          restartRequired = true;
+          logs.push('✓ 已完成重注，请点击「🔄 重启生效」加载新版插件与汉化。');
+        } else {
+          logs.push(`⚠️ 重注失败: ${injectRes.output}`);
+        }
+      }
+    } else if (updateInfo.message) {
+      logs.push(`⚠️ 未执行自动覆盖：${updateInfo.message}`);
+    } else if (!updateInfo.hasUpdate && updateInfo.status === 'up_to_date') {
+      logs.push(`当前插件已是最新版本 (v${updateInfo.currentVersion || status.pluginVersion})。`);
+    } else if (logs.length === 0) {
+      logs.push('在线更新未完成，请检查网络或前往 Release 页面手动更新。');
+    }
+
+    return {
+      isError: false,
+      content: [{ type: 'text', text: logs.join('\n') }],
+      structuredContent: {
+        status,
+        updateInfo,
+        restartRequired,
+        log: logs.join('\n'),
       },
     };
   }

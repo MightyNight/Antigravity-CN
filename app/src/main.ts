@@ -6,6 +6,7 @@ import {
 
 interface StatusData {
   appVersion: string;
+  pluginVersion?: string;
   stampedVersion: string | null;
   isInjected: boolean;
   hasBackup: boolean;
@@ -14,6 +15,7 @@ interface StatusData {
   showQuotaWidget?: boolean;
   enableTranslation?: boolean;
   collectMissedUi?: boolean;
+  pluginUpdateMode?: 'notify' | 'silent' | 'off';
   lastAutoSync?: {
     timestamp: string;
     action: string;
@@ -41,7 +43,7 @@ interface StatusData {
   scriptsExist: boolean;
 }
 
-const app = new App({ name: 'Antigravity-CN', version: '2.2.4' }, {});
+const app = new App({ name: 'Antigravity-CN', version: '2.3.0' }, {});
 
 let currentStatus: StatusData | null = null;
 let isBusy = false;
@@ -81,6 +83,10 @@ function renderStatus(status: StatusData) {
   currentStatus = status;
 
   $('app-version').textContent = status.appVersion ? `v${status.appVersion}` : '未知版本';
+  const pluginVerEl = $('plugin-version');
+  if (pluginVerEl) {
+    pluginVerEl.textContent = status.pluginVersion ? `插件 v${status.pluginVersion}` : '插件';
+  }
 
   const badge = $('status-badge');
   const banner = $('restart-banner');
@@ -103,6 +109,10 @@ function renderStatus(status: StatusData) {
   ($('quota-toggle') as HTMLInputElement).checked = Boolean(status.showQuotaWidget);
   ($('enable-i18n-toggle') as HTMLInputElement).checked = status.enableTranslation !== false;
   ($('collect-missed-toggle') as HTMLInputElement).checked = status.collectMissedUi !== false;
+  const pluginUpdEl = $('plugin-update-toggle') as HTMLInputElement | null;
+  if (pluginUpdEl) {
+    pluginUpdEl.checked = status.pluginUpdateMode !== 'off';
+  }
 
   const report = status.untranslatedReport;
   const untranslatedCount = report?.untranslatedCount ?? 0;
@@ -158,6 +168,23 @@ function renderStatus(status: StatusData) {
   }
 }
 
+function renderUpdateBanner(info?: {
+  hasUpdate?: boolean;
+  updated?: boolean;
+  currentVersion?: string;
+  latestVersion?: string;
+}) {
+  const banner = $('update-banner');
+  const textEl = $('update-banner-text');
+  if (!banner || !textEl) return;
+  if (info?.hasUpdate && !info.updated && info.latestVersion) {
+    textEl.textContent = `🔔 发现插件新版本：v${info.currentVersion || ''} → v${info.latestVersion}`;
+    banner.style.display = 'flex';
+  } else {
+    banner.style.display = 'none';
+  }
+}
+
 async function callServer(toolName: string, args: Record<string, unknown> = {}, busyLabel?: string) {
   if (isBusy) return null;
   setBusy(true, busyLabel || '正在执行...');
@@ -166,6 +193,9 @@ async function callServer(toolName: string, args: Record<string, unknown> = {}, 
     const sc = (res as { structuredContent?: Record<string, unknown>; isError?: boolean })?.structuredContent;
     if (sc?.status) {
       renderStatus(sc.status as StatusData);
+    }
+    if (sc?.updateInfo) {
+      renderUpdateBanner(sc.updateInfo as { hasUpdate?: boolean; updated?: boolean; currentVersion?: string; latestVersion?: string });
     }
     if (typeof sc?.log === 'string') {
       setLog(sc.log, Boolean((res as { isError?: boolean }).isError));
@@ -205,6 +235,20 @@ function bindEvents() {
     const checked = (e.target as HTMLInputElement).checked;
     await callServer('set_config', { collectMissedUi: checked }, '正在保存漏词捕获设置...');
   });
+
+  $('plugin-update-toggle')?.addEventListener('change', async (e) => {
+    const checked = (e.target as HTMLInputElement).checked;
+    await callServer('set_config', { pluginUpdateMode: checked ? 'notify' : 'off' }, '正在保存更新提醒设置...');
+    if (!checked) renderUpdateBanner({ hasUpdate: false });
+  });
+
+  $('btn-update-plugin')?.addEventListener('click', () =>
+    callServer('apply_plugin_update', {}, '正在下载并安全更新插件...')
+  );
+
+  $('btn-check-update')?.addEventListener('click', () =>
+    callServer('check_plugin_update', { force: true }, '正在检查插件更新...')
+  );
 
   $('btn-apply').addEventListener('click', () =>
     callServer('apply_translation', {}, '正在自检漏词、0 Token 补译并注入...')
@@ -299,6 +343,13 @@ async function main() {
 
   if (!currentStatus) {
     await callServer('get_status', {}, '正在读取状态...');
+  }
+  if (currentStatus && currentStatus.pluginUpdateMode !== 'off') {
+    const updSc = await callServer('check_plugin_update', { force: false }, '正在静默检查更新...');
+    const updInfo = updSc?.updateInfo as { hasUpdate?: boolean; updated?: boolean } | undefined;
+    if (currentStatus.pluginUpdateMode === 'silent' && updInfo?.hasUpdate && !updInfo.updated) {
+      await callServer('apply_plugin_update', {}, '正在自动更新插件...');
+    }
   }
 }
 

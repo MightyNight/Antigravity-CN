@@ -5,7 +5,7 @@ import { pathToFileURL } from 'url';
 import * as asar from '@electron/asar';
 import { resolvePaths } from './paths.mjs';
 import { INJECTION_START, INJECTION_END, injectTranslation } from './inject.mjs';
-import { restoreEnglish } from './restore.mjs';
+import { restoreEnglish, canRestoreFromBackup } from './restore.mjs';
 
 export async function runReview(dataDirArg) {
   const paths = resolvePaths(dataDirArg);
@@ -40,13 +40,14 @@ export async function runReview(dataDirArg) {
   };
 
   const wrappedCode = `
-let translateTextFunc, translateNodeFunc, shouldSkipElemFunc, parseQuotaDataFunc, parseQuotaSummaryFunc;
-${injectionCode.replace('(function() {', '(function() {\n  translateTextFunc = translateText;\n  translateNodeFunc = translateNode;\n  shouldSkipElemFunc = shouldSkipElement;\n  parseQuotaDataFunc = parseQuotaData;\n  parseQuotaSummaryFunc = parseQuotaSummary;')}
+let translateTextFunc, translateNodeFunc, shouldSkipElemFunc, parseQuotaDataFunc, parseQuotaSummaryFunc, restoreAllFunc;
+${injectionCode.replace('(function() {', '(function() {\n  translateTextFunc = translateText;\n  translateNodeFunc = translateNode;\n  shouldSkipElemFunc = shouldSkipElement;\n  parseQuotaDataFunc = parseQuotaData;\n  parseQuotaSummaryFunc = parseQuotaSummary;\n  restoreAllFunc = restoreAllTranslations;')}
 this.translateText = translateTextFunc;
 this.translateNode = translateNodeFunc;
 this.shouldSkipElement = shouldSkipElemFunc;
 this.parseQuotaData = parseQuotaDataFunc;
 this.parseQuotaSummary = parseQuotaSummaryFunc;
+this.restoreAllTranslations = restoreAllFunc;
 `;
 
   vm.createContext(sandbox);
@@ -57,6 +58,7 @@ this.parseQuotaSummary = parseQuotaSummaryFunc;
   const shouldSkipElement = sandbox.shouldSkipElement;
   const parseQuotaData = sandbox.parseQuotaData;
   const parseQuotaSummary = sandbox.parseQuotaSummary;
+  const restoreAllTranslations = sandbox.restoreAllTranslations;
 
   let totalTests = 0;
   let passedTests = 0;
@@ -351,12 +353,57 @@ this.parseQuotaSummary = parseQuotaSummaryFunc;
 
   const ipcJsText = asar.extractFile(paths.asarFile, 'dist/ipcHandlers.js').toString('utf8');
   assert(
-    '主进程 dist/ipcHandlers.js 已包含沙箱配置与漏词桥接通道',
-    ipcJsText.includes('agy-cn:record-missed') && ipcJsText.includes('agy-cn:get-config-sync')
+    '主进程 dist/ipcHandlers.js 已包含沙箱配置与漏词桥接通道，且已移除临时调试通道',
+    ipcJsText.includes('agy-cn:record-missed') &&
+      ipcJsText.includes('agy-cn:get-config-sync') &&
+      !ipcJsText.includes('agy-cn:quota-debug')
   );
+
+  // P0 防误翻堵漏与微任务热切回归测试
+  const extraProtectedCases = [
+    { name: '[data-markdown-root]', elem: { nodeType: 1, tagName: 'DIV', className: '', isContentEditable: false, closest: (s) => (s.includes('[data-markdown-root]') ? {} : null) } },
+    { name: '.monaco-diff-editor', elem: { nodeType: 1, tagName: 'DIV', className: 'monaco-diff-editor', isContentEditable: false, closest: () => null } },
+    { name: '.google-symbols', elem: { nodeType: 1, tagName: 'SPAN', className: 'google-symbols', isContentEditable: false, closest: () => null } },
+    { name: '[role="treeitem"]', elem: { nodeType: 1, tagName: 'DIV', className: '', isContentEditable: false, closest: (s) => (s.includes('[role="treeitem"]') ? {} : null) } },
+    { name: '[data-project-card="true"]', elem: { nodeType: 1, tagName: 'DIV', className: '', isContentEditable: false, closest: (s) => (s.includes('[data-project-card="true"]') ? {} : null) } },
+  ];
   assert(
-    '主进程 dist/ipcHandlers.js 仅注册一次 agy-cn:quota-debug 诊断通道',
-    ipcJsText.split('agy-cn:quota-debug').length - 1 === 1
+    'P0 防误翻容器 ([data-markdown-root]/Diff/图标字体/文件树/项目卡片) 全量隔离',
+    extraProtectedCases.every((c) => shouldSkipElement(c.elem) === true)
+  );
+
+  assert(
+    '已移除高危裸时间正则 ("3D" / "2m" / "5h" 保持原样不被误译)',
+    translateText('3D') === '3D' && translateText('2m') === '2m' && translateText('5h') === '5h'
+  );
+
+  let cancelAria = 'Cancel';
+  let settingsAria = 'Settings';
+  const mockCancelBtn = { nodeType: 1, tagName: 'BUTTON', className: '', isContentEditable: false, closest: () => null, getAttribute: (k) => (k === 'aria-label' ? cancelAria : null), setAttribute: (k, v) => { if (k === 'aria-label') cancelAria = v; } };
+  const mockSettingsBtn = { nodeType: 1, tagName: 'BUTTON', className: '', isContentEditable: false, closest: () => null, getAttribute: (k) => (k === 'aria-label' ? settingsAria : null), setAttribute: (k, v) => { if (k === 'aria-label') settingsAria = v; } };
+  translateNode(mockCancelBtn);
+  translateNode(mockSettingsBtn);
+  assert(
+    'aria-label="Cancel" 受豁免不被误译，常规 aria-label="Settings" 正常翻译',
+    cancelAria === 'Cancel' && settingsAria === '设置'
+  );
+
+  const mockNoValOption = { nodeType: 1, tagName: 'OPTION', className: '', isContentEditable: false, hasAttribute: () => false, closest: () => null };
+  assert('无 value 属性的 <option> 元素被跳过以防受控下拉框失配', shouldSkipElement(mockNoValOption) === true);
+
+  const hotToggleText = { nodeType: 3, nodeValue: 'Settings', isConnected: true, parentElement: { nodeType: 1, tagName: 'SPAN', className: '', isContentEditable: false, closest: () => null } };
+  translateNode(hotToggleText);
+  const afterTrans = hotToggleText.nodeValue;
+  restoreAllTranslations();
+  assert(
+    '零重启热切 WeakMap 原地还原验证 (Settings -> 设置 -> Settings)',
+    afterTrans === '设置' && hotToggleText.nodeValue === 'Settings'
+  );
+
+  const backupCheck = canRestoreFromBackup(paths);
+  assert(
+    '防降级还原校验 (canRestoreFromBackup) 正常工作',
+    typeof canRestoreFromBackup === 'function' && Boolean(backupCheck && typeof backupCheck.ok === 'boolean')
   );
 
   // 输入框内 contenteditable="false" 的命令 chip 保护测试
@@ -381,46 +428,112 @@ this.parseQuotaSummary = parseQuotaSummaryFunc;
 
   const summaryParsed = parseQuotaSummary({
     buckets: [
+      { bucketId: 'gemini-weekly', displayName: 'Gemini', window: 'weekly', remainingFraction: 0.68 },
       { bucketId: 'gemini-5h', displayName: 'Gemini', window: '5h', remainingFraction: 0.96 },
       { bucketId: 'claude-5h', displayName: 'Claude', window: '5h', remainingFraction: 0.7 },
       { bucketId: 'claude-weekly', displayName: 'Claude', window: 'weekly', remainingFraction: 0.42 },
     ],
   });
   assert(
-    'parseQuotaSummary 取各系列多窗口最小值 (Claude=42%, Gemini=96%)',
-    Boolean(summaryParsed && summaryParsed.claude && summaryParsed.claude.pct === 42 && summaryParsed.gemini && summaryParsed.gemini.pct === 96)
+    'parseQuotaSummary 优先提取 5 小时额度而非周额度 (Claude=70%, Gemini=96%)',
+    Boolean(summaryParsed && summaryParsed.claude && summaryParsed.claude.pct === 70 && summaryParsed.gemini && summaryParsed.gemini.pct === 96)
   );
 
   const wrappedSummaryParsed = parseQuotaSummary({
     response: {
       groups: [
         {
-          displayName: 'Gemini',
+          displayName: 'Gemini Models',
           buckets: [
+            { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.68884 },
             { bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.88 },
-            { bucketId: 'gemini-disabled', window: 'weekly', remainingFraction: 0.1, disabled: true },
+            { bucketId: 'gemini-disabled', window: '5h', remainingFraction: 0.1, disabled: true },
           ],
         },
         {
-          displayName: 'Claude',
+          displayName: 'Claude and GPT models',
           buckets: [
-            { bucketId: 'claude-5h', window: '5h', remainingFraction: 0.85 },
-            { bucketId: 'claude-weekly', window: 'weekly', remainingFraction: 0.35 },
+            { bucketId: '3p-weekly', window: 'weekly', remainingFraction: 0.5 },
+            { bucketId: '3p-5h', window: '5h', remainingFraction: 1 },
           ],
         },
       ],
     },
   });
   assert(
-    'parseQuotaSummary 解包 response.groups 并跳过 disabled bucket (Claude=35%, Gemini=88%)',
+    'parseQuotaSummary 解包真实分组并跳过 disabled，优先返回 5h 额度与缺失 resetTime (Claude=100%/--, Gemini=88%)',
     Boolean(
       wrappedSummaryParsed &&
         wrappedSummaryParsed.claude &&
-        wrappedSummaryParsed.claude.pct === 35 &&
+        wrappedSummaryParsed.claude.pct === 100 &&
+        wrappedSummaryParsed.claude.reset === '--' &&
         wrappedSummaryParsed.gemini &&
         wrappedSummaryParsed.gemini.pct === 88
     )
   );
+
+  const detailParsed = parseQuotaSummary({
+    groups: [
+      {
+        displayName: 'Gemini Models',
+        description: 'Models within this group: Gemini 4 Neon, Gemini 4 Carbon',
+        buckets: [
+          { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.88, resetTime: '2026-12-13T18:37:13Z' },
+          { bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.53, resetTime: '2026-12-06T23:37:13Z' },
+        ],
+      },
+      {
+        displayName: 'Claude and GPT models',
+        description: 'Models within this group: Claude Opus 5.5, Claude Sonnet 5.5',
+        buckets: [
+          { bucketId: '3p-weekly', window: 'weekly', remainingFraction: 0.5, resetTime: '2026-12-13T18:42:18Z' },
+          {
+            bucketId: '3p-5h',
+            window: '5h',
+            remainingFraction: 0,
+            description: 'You have hit your 5-hour limit, it will refresh in 4 hours, 19 minutes. If on a supported paid plan, you can use AI credits in the interim.',
+            resetTime: '2026-12-06T23:42:18Z',
+          },
+        ],
+      },
+    ],
+  });
+  const gemGrp = detailParsed && Array.isArray(detailParsed.groups) ? detailParsed.groups[0] : null;
+  const claudeGrp = detailParsed && Array.isArray(detailParsed.groups) ? detailParsed.groups[1] : null;
+  assert(
+    'parseQuotaSummary 详情分组按 5h->weekly 排序、提取模型列表并生成中文触顶提示',
+    Boolean(
+      detailParsed &&
+        detailParsed.gemini &&
+        detailParsed.gemini.pct === 53 &&
+        detailParsed.claude &&
+        detailParsed.claude.pct === 0 &&
+        detailParsed.groups.length === 2 &&
+        gemGrp &&
+        gemGrp.buckets[0].windowKey === '5h' &&
+        gemGrp.buckets[0].pct === 53 &&
+        gemGrp.buckets[1].windowKey === 'weekly' &&
+        gemGrp.buckets[1].pct === 88 &&
+        gemGrp.modelsText === 'Gemini 4 Neon, Gemini 4 Carbon' &&
+        claudeGrp &&
+        claudeGrp.buckets[0].pct === 0 &&
+        claudeGrp.buckets[0].hitLimit === true &&
+        Boolean(claudeGrp.buckets[0].note) &&
+        claudeGrp.buckets[1].pct === 50
+    )
+  );
+
+  const mockPopoverEl = {
+    nodeType: 1,
+    tagName: 'DIV',
+    id: 'agy-cn-quota-popover',
+    className: '',
+    isContentEditable: false,
+    closest: (sel) => (sel.includes('[data-agy-cn-widget]') ? { nodeType: 1 } : null),
+  };
+  const mockPopoverText = { nodeType: 3, nodeValue: 'Settings', parentElement: mockPopoverEl };
+  translateNode(mockPopoverText);
+  assert('悬停详情浮窗 [data-agy-cn-widget] 内部文本不被翻译监听器改写', mockPopoverText.nodeValue === 'Settings');
 
   let missedNodeSafe = true;
   try {

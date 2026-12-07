@@ -346,6 +346,7 @@
       <div class="title-wrap">
         <h1>Antigravity-CN</h1>
         <span id="app-version" class="version-pill">检测中...</span>
+        <span id="plugin-version" class="version-pill">插件</span>
       </div>
       <div class="header-right">
         <span id="status-badge" class="badge">检测中...</span>
@@ -361,6 +362,11 @@
     <span>⚡ 补丁已写入，请点击下方「🔄 重启生效」加载最新汉化。</span>
   </div>
 
+  <div id="update-banner" class="banner" style="justify-content: space-between; gap: 10px; background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc;">
+    <span id="update-banner-text">🔔 发现插件新版本</span>
+    <button id="btn-update-plugin" class="action-btn btn-primary" style="padding: 4px 10px; font-size: 11.5px;">⬆️ 一键更新插件</button>
+  </div>
+
   <div class="actions-row">
     <button id="btn-apply" class="action-btn btn-primary" title="自动自检漏词 → 0 Token 补译 → 注入补丁">🚀 一键应用汉化</button>
     <button id="btn-sync-cloud" class="action-btn" title="从 CDN/GitHub 拉取最新精选词库并自动精简增量缓存">☁️ 同步云端词库</button>
@@ -371,7 +377,7 @@
     <div class="setting-row">
       <div>
         <div class="setting-title">启用中文界面</div>
-        <div class="setting-desc">免还原切换中/英文原版对照（刷新窗口或重启生效）</div>
+        <div class="setting-desc">免还原实时热切换中/英文原版对照（无需重启，约 2 秒生效）</div>
       </div>
       <label class="switch" title="开启或暂停中文界面翻译">
         <input type="checkbox" id="enable-i18n-toggle" checked />
@@ -439,8 +445,19 @@
         <span class="slider"></span>
       </label>
     </div>
+    <div class="setting-row" style="padding: 4px 0 8px;">
+      <div>
+        <div class="setting-title" style="font-size:12.5px;">插件在线更新提醒（GitHub）</div>
+        <div class="setting-desc">每 24 小时静默检测新版本并在顶部提示一键更新（离线静默降级）</div>
+      </div>
+      <label class="switch" title="开启或关闭插件在线更新检测提醒">
+        <input type="checkbox" id="plugin-update-toggle" checked />
+        <span class="slider"></span>
+      </label>
+    </div>
     <div class="utility-grid">
       <button id="btn-scan" class="action-btn">🔍 仅扫描漏词</button>
+      <button id="btn-check-update" class="action-btn">🔎 检查插件更新</button>
       <button id="btn-clear-user-dict" class="action-btn">🧹 清空增量缓存</button>
       <button id="btn-review" class="action-btn">🛡️ 运行对抗审查</button>
       <button id="btn-restore" class="action-btn btn-danger">↩️ 还原官方原版</button>
