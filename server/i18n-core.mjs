@@ -255,6 +255,91 @@ export function autoSyncIfNeeded({ dataDirArg, force = false } = {}) {
   };
 }
 
+export function buildWindowsRestartPs1({ reqPath, exePath, appDir, logPath, selfPath }) {
+  const psQuote = (s) => `'${String(s || '').replace(/'/g, "''")}'`;
+  return `\uFEFF$ErrorActionPreference = 'SilentlyContinue'
+$reqPath = ${psQuote(reqPath)}
+$exePath = ${psQuote(exePath)}
+$appDir = ${psQuote(appDir)}
+$logPath = ${psQuote(logPath)}
+$selfPath = ${psQuote(selfPath)}
+
+function Write-RestartLog([string]$msg) {
+  try {
+    $ts = (Get-Date).ToString('HH:mm:ss.fff')
+    Add-Content -Path $logPath -Value "[$ts] $msg" -Encoding UTF8
+  } catch {}
+}
+
+try {
+  Set-Content -Path $logPath -Value "=== Antigravity-CN Restart Log $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ===" -Encoding UTF8
+  Write-RestartLog "Helper started PID=$PID Session=$((Get-Process -Id $PID).SessionId)"
+
+  Start-Sleep -Milliseconds 1400
+  $consumed = -not (Test-Path -LiteralPath $reqPath)
+  Write-RestartLog "HOST_BRIDGE consumed=$consumed"
+
+  if ($consumed) {
+    for ($i = 0; $i -lt 10; $i++) {
+      if (@(Get-Process -Name 'Antigravity' -ErrorAction SilentlyContinue).Count -eq 0) { break }
+      Start-Sleep -Milliseconds 500
+    }
+  } else {
+    try { Remove-Item -LiteralPath $reqPath -Force -ErrorAction SilentlyContinue } catch {}
+    try { & taskkill.exe /IM Antigravity.exe 2>$null | Out-Null } catch {}
+    for ($i = 0; $i -lt 5; $i++) {
+      if (@(Get-Process -Name 'Antigravity' -ErrorAction SilentlyContinue).Count -eq 0) { break }
+      Start-Sleep -Milliseconds 500
+    }
+  }
+
+  $remaining = @(Get-Process -Name 'Antigravity' -ErrorAction SilentlyContinue)
+  if ($remaining.Count -gt 0) {
+    Write-RestartLog "Forcing cleanup of $($remaining.Count) Antigravity process(es)"
+    try { Stop-Process -Name 'Antigravity' -Force -ErrorAction SilentlyContinue } catch {}
+    try { & taskkill.exe /F /IM Antigravity.exe 2>$null | Out-Null } catch {}
+    for ($i = 0; $i -lt 12; $i++) {
+      if (@(Get-Process -Name 'Antigravity' -ErrorAction SilentlyContinue).Count -eq 0) { break }
+      Start-Sleep -Milliseconds 500
+    }
+  }
+
+  for ($i = 0; $i -lt 4; $i++) {
+    $lsProcs = @(Get-CimInstance Win32_Process -Filter "Name='language_server.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($appDir, [System.StringComparison]::OrdinalIgnoreCase) })
+    if ($lsProcs.Count -eq 0) { break }
+    Start-Sleep -Milliseconds 500
+  }
+
+  Start-Sleep -Milliseconds 1000
+  $stillAlive = @(Get-Process -Name 'Antigravity' -ErrorAction SilentlyContinue).Count
+  Write-RestartLog "Pre-launch Antigravity count=$stillAlive"
+
+  try { Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue } catch {}
+  Start-Process -FilePath $exePath -WorkingDirectory $appDir
+  Write-RestartLog "Start-Process invoked for $exePath"
+
+  $launched = $false
+  for ($i = 0; $i -lt 6; $i++) {
+    Start-Sleep -Milliseconds 500
+    if (@(Get-Process -Name 'Antigravity' -ErrorAction SilentlyContinue).Count -gt 0) {
+      $launched = $true
+      break
+    }
+  }
+  if (-not $launched) {
+    Write-RestartLog "Retrying Start-Process once"
+    Start-Process -FilePath $exePath -WorkingDirectory $appDir
+  } else {
+    Write-RestartLog "Relaunch verified successfully"
+  }
+} catch {
+  Write-RestartLog "Exception: $($_.Exception.Message)"
+} finally {
+  try { Remove-Item -LiteralPath $selfPath -Force -ErrorAction SilentlyContinue } catch {}
+}
+`;
+}
+
 export function scheduleRestart(dataDirArg) {
   const paths = resolvePaths(dataDirArg);
   let exePath = '';
@@ -275,6 +360,53 @@ export function scheduleRestart(dataDirArg) {
     fs.writeFileSync(reqPath, JSON.stringify({ requestedAt: Date.now(), source: 'antigravity-cn' }), 'utf8');
   } catch {}
 
+  if (process.platform === 'win32') {
+    const helperPs1 = path.join(paths.dataDir, 'restart-helper.ps1');
+    const logPath = path.join(paths.dataDir, 'restart.log');
+    const psContent = buildWindowsRestartPs1({
+      reqPath,
+      exePath,
+      appDir: paths.appDir,
+      logPath,
+      selfPath: helperPs1,
+    });
+    fs.writeFileSync(helperPs1, psContent, 'utf8');
+
+    const psCmdLine = `powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "${helperPs1}"`;
+    const wmiCommand = `$si = New-CimInstance -ClassName Win32_ProcessStartup -Property @{ ShowWindow = [uint16]0 } -ClientOnly; $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${psCmdLine.replace(/'/g, "''")}'; ProcessStartupInformation = $si }; if ($r.ReturnValue -ne 0) { exit 1 }`;
+
+    let spawnedOutOfTree = false;
+    try {
+      execFileSync('powershell.exe', ['-NoProfile', '-Command', wmiCommand], {
+        stdio: 'ignore',
+        windowsHide: true,
+        timeout: 5000,
+      });
+      spawnedOutOfTree = true;
+    } catch {}
+
+    if (!spawnedOutOfTree) {
+      const fallbackEnv = Object.assign({}, process.env);
+      delete fallbackEnv.ELECTRON_RUN_AS_NODE;
+      const helper = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', helperPs1],
+        {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+          env: fallbackEnv,
+        }
+      );
+      helper.unref();
+    }
+
+    return {
+      ok: true,
+      output: '已启动独立系统守护重启任务：Antigravity 将完全退出（含系统托盘图标）并在约 2-4 秒后自动打开加载最新汉化的全新窗口...',
+    };
+  }
+
   const restartScript = `
     const fs = require('fs');
     const { execSync, spawn } = require('child_process');
@@ -286,14 +418,6 @@ export function scheduleRestart(dataDirArg) {
       delete cleanEnv.ELECTRON_RUN_AS_NODE;
       const child = spawn(cmd, args, { detached: true, stdio: 'ignore', env: cleanEnv });
       child.unref();
-    }
-    function isWinRunning() {
-      try {
-        const out = execSync('tasklist /FI "IMAGENAME eq Antigravity.exe" /NH', { encoding: 'utf8', windowsHide: true });
-        return /Antigravity\\.exe/i.test(out);
-      } catch {
-        return false;
-      }
     }
     function isMacRunning() {
       try {
@@ -312,75 +436,45 @@ export function scheduleRestart(dataDirArg) {
       }
     }
     (async () => {
-      await sleep(1600);
+      await sleep(1400);
+      const isRunning = () => (process.platform === 'darwin' ? isMacRunning() : isLinuxRunning());
       const consumedByHost = !fs.existsSync(reqPath);
       if (consumedByHost) {
-        let sawDown = false;
-        for (let i = 0; i < 16; i++) {
+        for (let i = 0; i < 10; i++) {
+          if (!isRunning()) break;
           await sleep(500);
-          const running = process.platform === 'win32'
-            ? isWinRunning()
-            : (process.platform === 'darwin' ? isMacRunning() : isLinuxRunning());
-          if (!running) {
-            sawDown = true;
-            await sleep(2500);
-            const stillDown = process.platform === 'win32'
-              ? !isWinRunning()
-              : (process.platform === 'darwin' ? !isMacRunning() : !isLinuxRunning());
-            if (stillDown) {
-              if (process.platform === 'darwin') spawnCleanApp('open', ['-a', 'Antigravity']);
-              else spawnCleanApp(exePath, []);
-            }
-            return;
-          }
         }
-        if (sawDown) return;
       } else {
         try { fs.unlinkSync(reqPath); } catch {}
       }
 
-      if (process.platform === 'win32') {
-        try { execSync('taskkill /IM Antigravity.exe', { stdio: 'ignore', windowsHide: true }); } catch {}
-        let exited = false;
+      if (isRunning()) {
+        if (process.platform === 'darwin') {
+          try { execSync("osascript -e 'quit app \\"Antigravity\\"'", { stdio: 'ignore' }); } catch {}
+        } else {
+          try { execSync('pkill -x antigravity', { stdio: 'ignore' }); } catch {}
+        }
         for (let i = 0; i < 6; i++) {
+          if (!isRunning()) break;
           await sleep(500);
-          if (!isWinRunning()) { exited = true; break; }
         }
-        if (!exited) {
-          try { execSync('taskkill /F /T /IM Antigravity.exe', { stdio: 'ignore', windowsHide: true }); } catch {}
-          for (let i = 0; i < 12; i++) {
-            await sleep(500);
-            if (!isWinRunning()) { exited = true; break; }
-          }
-        }
-        if (!exited) return;
-        await sleep(800);
-        spawnCleanApp(exePath, []);
-      } else if (process.platform === 'darwin') {
-        try { execSync("osascript -e 'quit app \\"Antigravity\\"'", { stdio: 'ignore' }); } catch {}
-        let exited = false;
-        for (let i = 0; i < 8; i++) {
-          await sleep(500);
-          if (!isMacRunning()) { exited = true; break; }
-        }
-        if (!exited) {
-          try { execSync('killall Antigravity', { stdio: 'ignore' }); } catch {}
-          await sleep(1000);
-        }
-        spawnCleanApp('open', ['-a', 'Antigravity']);
-      } else {
-        try { execSync('pkill -x antigravity', { stdio: 'ignore' }); } catch {}
-        let exited = false;
-        for (let i = 0; i < 8; i++) {
-          await sleep(500);
-          if (!isLinuxRunning()) { exited = true; break; }
-        }
-        if (!exited) {
-          try { execSync('pkill -9 -x antigravity', { stdio: 'ignore' }); } catch {}
-          await sleep(1000);
-        }
-        spawnCleanApp(exePath, []);
       }
+
+      if (isRunning()) {
+        if (process.platform === 'darwin') {
+          try { execSync('killall Antigravity', { stdio: 'ignore' }); } catch {}
+        } else {
+          try { execSync('pkill -9 -x antigravity', { stdio: 'ignore' }); } catch {}
+        }
+        for (let i = 0; i < 10; i++) {
+          if (!isRunning()) break;
+          await sleep(500);
+        }
+      }
+
+      await sleep(1000);
+      if (process.platform === 'darwin') spawnCleanApp('open', ['-a', 'Antigravity']);
+      else spawnCleanApp(exePath, []);
     })();
   `;
 

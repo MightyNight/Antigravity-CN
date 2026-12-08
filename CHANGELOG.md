@@ -1,5 +1,14 @@
 # 更新日志 (Changelog)
 
+## v3.1.1 (2026-12-08)
+
+### 🐛 热修复 — Windows 独立进程树 WMI 彻底冷重启
+- **彻底解决点击「🔄 重启生效」只关闭窗口而不退出右下角托盘图标、再次激活仍为英文的问题**：
+  - **定位三大根因**：① `taskkill /F /T /IM Antigravity.exe` 的 `/T` 参数会连带杀掉作为其子孙进程的重启脚本自身；② Electron 主进程强制 `requestSingleInstanceLock()`，在 `before-quit` 异步清理未结束前调用 `app.relaunch()` 会因单实例锁冲突被静默丢弃；③ 若重启助手直接挂在 `language_server.exe` 进程树下，宿主退出时会触发 Job Object 级联终止。
+  - **全新脱离进程树 WMI 守护架构**：
+    - 主进程 `HOST_BRIDGE` 仅保留温和 `app.quit()`（含 4s `app.exit(0)` 兜底），移除存在锁竞争的 `app.relaunch()`；
+    - Windows 端 `scheduleRestart()` 通过 WMI `Win32_Process.Create` 在交互桌面 Session 1（`WmiPrvSE.exe` 父进程）启动隐藏 `powershell.exe` 守护脚本：先等待 `HOST_BRIDGE` 温和退出，若仍有托盘驻留进程（`RUN_IN_BACKGROUND`）则调用 `Stop-Process -Name 'Antigravity' -Force`（不含 `/T`）清零全部客户端进程与内置语言服务，等待 1 秒单实例锁与 `app.asar` 句柄彻底释放后，清除 `ELECTRON_RUN_AS_NODE` 并通过 `Start-Process` 前台拉起全新 GUI 实例，同时将诊断日志写入 `.data/restart.log`（自动覆盖、不入库）。
+
 ## v3.1.0 (2026-12-08)
 
 ### ✨ 对话顶部实时 Token 消耗栏 + 彻底冷重启修复

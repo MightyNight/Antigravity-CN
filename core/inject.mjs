@@ -461,11 +461,10 @@ function buildHostBridge(pluginRootPath) {
                     var req = {};
                     try { req = JSON.parse(raw || '{}'); } catch (e) {}
                     if (req && req.requestedAt && (Date.now() - Number(req.requestedAt) > 30000)) return;
-                    if (typeof appMod.relaunch === 'function') appMod.relaunch();
                     if (typeof appMod.quit === 'function') appMod.quit();
                     setTimeout(function() {
                         try { if (typeof appMod.exit === 'function') appMod.exit(0); } catch (e) {}
-                    }, 3000);
+                    }, 4000);
                 } catch (e) {}
             }, 800);
         }

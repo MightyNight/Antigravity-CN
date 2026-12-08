@@ -663,16 +663,21 @@ this.aggregateGeneratorMetadata = aggregateGenMetaFunc;
 
   const ipcBridgeSrc = asar.extractFile(paths.asarFile, 'dist/ipcHandlers.js').toString('utf8');
   assert(
-    '主进程 dist/ipcHandlers.js 已注入原生 app.relaunch() 冷重启监听桥',
-    ipcBridgeSrc.includes('restart-request.json') && ipcBridgeSrc.includes('appMod.relaunch()')
+    '主进程 dist/ipcHandlers.js 已注入原生 app.quit() 冷重启信号桥且无 relaunch 锁竞争',
+    ipcBridgeSrc.includes('restart-request.json') &&
+      ipcBridgeSrc.includes('appMod.quit()') &&
+      !ipcBridgeSrc.includes('appMod.relaunch()')
   );
 
   const i18nCoreSrc = fs.readFileSync(path.join(paths.pluginRoot, 'server', 'i18n-core.mjs'), 'utf8');
   assert(
-    'scheduleRestart 支持双阶段冷重启、清理 ELECTRON_RUN_AS_NODE 与 Windows 托盘兜底',
-    i18nCoreSrc.includes('restart-request.json') &&
-      i18nCoreSrc.includes('delete cleanEnv.ELECTRON_RUN_AS_NODE') &&
-      i18nCoreSrc.includes('taskkill /F /T /IM Antigravity.exe')
+    'scheduleRestart 使用 WMI 脱离进程树 PowerShell 守护重启且无自杀式 /T 参数',
+    i18nCoreSrc.includes('Win32_Process') &&
+      i18nCoreSrc.includes('restart-helper.ps1') &&
+      i18nCoreSrc.includes("Stop-Process -Name 'Antigravity' -Force") &&
+      i18nCoreSrc.includes('Start-Process -FilePath') &&
+      i18nCoreSrc.includes('ELECTRON_RUN_AS_NODE') &&
+      !i18nCoreSrc.includes('taskkill /F /T /IM Antigravity.exe')
   );
 
   // 6. 往返无损测试（与当前官方备份 app.asar.bak 校验 SHA256）
