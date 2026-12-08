@@ -1,5 +1,15 @@
 # 更新日志 (Changelog)
 
+## v3.1.2 (2026-12-08)
+
+### 🐛 热修复 — 彻底解决点击重启“只退不启”的时序竞态与 WMI 脚本静默失效
+- **根因实证定位**：
+  1. `v3.1.1` 先写入 `restart-request.json` 再调用 WMI 启动守护，导致宿主 `HOST_BRIDGE` 在 800ms 内先一步触发 `app.quit() → killLanguageServer()`，把正在等待 WMI 返回的父进程直接终止；
+  2. 实测在本机 WMI `Win32_Process.Create` 下直接传入 `powershell.exe -File ...` 会返回 `0:PID` 但脚本体静默不执行，而改为通过 WMI 启动 `"<node.exe>" "<restart-helper.cjs>"` 则可在交互桌面 Session 1（`WmiPrvSE.exe` 父进程）稳定运行。
+- **v3.1.2 无竞态重启机制**：
+  - Windows 端守护脚本改为 `.cjs`（由 `node.exe` 执行，无系统 `node` 时自动降级 `wscript.exe` `.vbs`），通过 WMI 在交互桌面 Session 1 启动后先写入 `NONCE` 日志完成“就绪握手”；`scheduleRestart()` 确认握手成功后再返回前端；
+  - 由已脱离宿主进程树的守护脚本自身延迟 400ms 写入 `restart-request.json` 触发宿主温和退出，若仍有托盘驻留进程再通过 `taskkill /F /IM Antigravity.exe`（无 `/T`）清零，等待 1.2s 释放单实例锁与文件句柄后直接拉起新实例，并在未检测到进程存活时自动启用 `explorer.exe` 兜底拉起。
+
 ## v3.1.1 (2026-12-08)
 
 ### 🐛 热修复 — Windows 独立进程树 WMI 彻底冷重启

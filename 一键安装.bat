@@ -2,7 +2,7 @@
 chcp 65001 >nul
 title Antigravity-CN 一键安装与汉化工具
 echo ========================================================
-echo   Antigravity-CN 一键安装与汉化工具 [v3.1.1]
+echo   Antigravity-CN 一键安装与汉化工具 [v3.1.2]
 echo   项目主页: https://github.com/MightyNight/Antigravity-CN
 echo ========================================================
 echo.

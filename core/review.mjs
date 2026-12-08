@@ -9,6 +9,7 @@ import { resolvePaths } from './paths.mjs';
 import { loadCoreDictionary } from './dict-loader.mjs';
 import { INJECTION_START, INJECTION_END, injectTranslation } from './inject.mjs';
 import { restoreEnglish, canRestoreFromBackup } from './restore.mjs';
+import { buildWindowsRestartHelperCjs } from '../server/i18n-core.mjs';
 
 export async function runReview(dataDirArg) {
   const paths = resolvePaths(dataDirArg);
@@ -671,14 +672,30 @@ this.aggregateGeneratorMetadata = aggregateGenMetaFunc;
 
   const i18nCoreSrc = fs.readFileSync(path.join(paths.pluginRoot, 'server', 'i18n-core.mjs'), 'utf8');
   assert(
-    'scheduleRestart 使用 WMI 脱离进程树 PowerShell 守护重启且无自杀式 /T 参数',
+    'scheduleRestart 使用 WMI node.exe 守护重启、含就绪握手与 explorer 兜底且无 /T 自杀参数',
     i18nCoreSrc.includes('Win32_Process') &&
-      i18nCoreSrc.includes('restart-helper.ps1') &&
-      i18nCoreSrc.includes("Stop-Process -Name 'Antigravity' -Force") &&
-      i18nCoreSrc.includes('Start-Process -FilePath') &&
-      i18nCoreSrc.includes('ELECTRON_RUN_AS_NODE') &&
+      i18nCoreSrc.includes('restart-helper.cjs') &&
+      i18nCoreSrc.includes('NONCE=') &&
+      i18nCoreSrc.includes('explorer.exe') &&
+      i18nCoreSrc.includes('delete cleanEnv.ELECTRON_RUN_AS_NODE') &&
       !i18nCoreSrc.includes('taskkill /F /T /IM Antigravity.exe')
   );
+
+  let restartHelperSyntaxOk = true;
+  try {
+    const sampleHelper = buildWindowsRestartHelperCjs({
+      reqPath: 'C:\\Program Files\\My "App"\\restart-request.json',
+      exePath: 'C:\\Program Files\\My "App"\\Antigravity.exe',
+      appDir: 'C:\\Program Files\\My "App"',
+      logPath: 'C:\\Program Files\\My "App"\\restart.log',
+      selfPath: 'C:\\Program Files\\My "App"\\restart-helper.cjs',
+      nonce: '12345-abc',
+    });
+    new vm.Script(sampleHelper, { filename: 'restart-helper.cjs' });
+  } catch {
+    restartHelperSyntaxOk = false;
+  }
+  assert('buildWindowsRestartHelperCjs 生成的重启脚本语法有效', restartHelperSyntaxOk);
 
   // 6. 往返无损测试（与当前官方备份 app.asar.bak 校验 SHA256）
   console.log('\n【对抗性审查 6】一键还原与重编译往返无损测试 (Round-trip Test)');

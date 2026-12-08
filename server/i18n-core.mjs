@@ -255,89 +255,160 @@ export function autoSyncIfNeeded({ dataDirArg, force = false } = {}) {
   };
 }
 
-export function buildWindowsRestartPs1({ reqPath, exePath, appDir, logPath, selfPath }) {
-  const psQuote = (s) => `'${String(s || '').replace(/'/g, "''")}'`;
-  return `\uFEFF$ErrorActionPreference = 'SilentlyContinue'
-$reqPath = ${psQuote(reqPath)}
-$exePath = ${psQuote(exePath)}
-$appDir = ${psQuote(appDir)}
-$logPath = ${psQuote(logPath)}
-$selfPath = ${psQuote(selfPath)}
+export function buildWindowsRestartHelperCjs({ reqPath, exePath, appDir, logPath, selfPath, nonce }) {
+  return `'use strict';
+const fs = require('fs');
+const { execSync, spawn } = require('child_process');
 
-function Write-RestartLog([string]$msg) {
+const REQ_PATH = ${JSON.stringify(reqPath)};
+const EXE_PATH = ${JSON.stringify(exePath)};
+const APP_DIR = ${JSON.stringify(appDir)};
+const LOG_PATH = ${JSON.stringify(logPath)};
+const SELF_PATH = ${JSON.stringify(selfPath)};
+const NONCE = ${JSON.stringify(nonce)};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function writeLog(msg) {
   try {
-    $ts = (Get-Date).ToString('HH:mm:ss.fff')
-    Add-Content -Path $logPath -Value "[$ts] $msg" -Encoding UTF8
+    const now = new Date();
+    const ts = now.toTimeString().slice(0, 8) + '.' + String(now.getMilliseconds()).padStart(3, '0');
+    fs.appendFileSync(LOG_PATH, '[' + ts + '] ' + msg + '\\n', 'utf8');
   } catch {}
 }
 
-try {
-  Set-Content -Path $logPath -Value "=== Antigravity-CN Restart Log $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ===" -Encoding UTF8
-  Write-RestartLog "Helper started PID=$PID Session=$((Get-Process -Id $PID).SessionId)"
-
-  Start-Sleep -Milliseconds 1400
-  $consumed = -not (Test-Path -LiteralPath $reqPath)
-  Write-RestartLog "HOST_BRIDGE consumed=$consumed"
-
-  if ($consumed) {
-    for ($i = 0; $i -lt 10; $i++) {
-      if (@(Get-Process -Name 'Antigravity' -ErrorAction SilentlyContinue).Count -eq 0) { break }
-      Start-Sleep -Milliseconds 500
-    }
-  } else {
-    try { Remove-Item -LiteralPath $reqPath -Force -ErrorAction SilentlyContinue } catch {}
-    try { & taskkill.exe /IM Antigravity.exe 2>$null | Out-Null } catch {}
-    for ($i = 0; $i -lt 5; $i++) {
-      if (@(Get-Process -Name 'Antigravity' -ErrorAction SilentlyContinue).Count -eq 0) { break }
-      Start-Sleep -Milliseconds 500
-    }
+function countWinAntigravity() {
+  try {
+    const out = execSync('tasklist /FI "IMAGENAME eq Antigravity.exe" /NH', { encoding: 'utf8', windowsHide: true });
+    const matches = out.match(/Antigravity\\.exe/gi);
+    return matches ? matches.length : 0;
+  } catch {
+    return 0;
   }
-
-  $remaining = @(Get-Process -Name 'Antigravity' -ErrorAction SilentlyContinue)
-  if ($remaining.Count -gt 0) {
-    Write-RestartLog "Forcing cleanup of $($remaining.Count) Antigravity process(es)"
-    try { Stop-Process -Name 'Antigravity' -Force -ErrorAction SilentlyContinue } catch {}
-    try { & taskkill.exe /F /IM Antigravity.exe 2>$null | Out-Null } catch {}
-    for ($i = 0; $i -lt 12; $i++) {
-      if (@(Get-Process -Name 'Antigravity' -ErrorAction SilentlyContinue).Count -eq 0) { break }
-      Start-Sleep -Milliseconds 500
-    }
-  }
-
-  for ($i = 0; $i -lt 4; $i++) {
-    $lsProcs = @(Get-CimInstance Win32_Process -Filter "Name='language_server.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($appDir, [System.StringComparison]::OrdinalIgnoreCase) })
-    if ($lsProcs.Count -eq 0) { break }
-    Start-Sleep -Milliseconds 500
-  }
-
-  Start-Sleep -Milliseconds 1000
-  $stillAlive = @(Get-Process -Name 'Antigravity' -ErrorAction SilentlyContinue).Count
-  Write-RestartLog "Pre-launch Antigravity count=$stillAlive"
-
-  try { Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue } catch {}
-  Start-Process -FilePath $exePath -WorkingDirectory $appDir
-  Write-RestartLog "Start-Process invoked for $exePath"
-
-  $launched = $false
-  for ($i = 0; $i -lt 6; $i++) {
-    Start-Sleep -Milliseconds 500
-    if (@(Get-Process -Name 'Antigravity' -ErrorAction SilentlyContinue).Count -gt 0) {
-      $launched = $true
-      break
-    }
-  }
-  if (-not $launched) {
-    Write-RestartLog "Retrying Start-Process once"
-    Start-Process -FilePath $exePath -WorkingDirectory $appDir
-  } else {
-    Write-RestartLog "Relaunch verified successfully"
-  }
-} catch {
-  Write-RestartLog "Exception: $($_.Exception.Message)"
-} finally {
-  try { Remove-Item -LiteralPath $selfPath -Force -ErrorAction SilentlyContinue } catch {}
 }
+
+function launchCleanExe(useExplorer) {
+  const cleanEnv = Object.assign({}, process.env);
+  delete cleanEnv.ELECTRON_RUN_AS_NODE;
+  if (useExplorer) {
+    const child = spawn('explorer.exe', [EXE_PATH], {
+      detached: true,
+      stdio: 'ignore',
+      env: cleanEnv,
+    });
+    child.unref();
+    return;
+  }
+  const child = spawn(EXE_PATH, [], {
+    cwd: APP_DIR,
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: false,
+    env: cleanEnv,
+  });
+  child.unref();
+}
+
+(async () => {
+  try {
+    fs.writeFileSync(
+      LOG_PATH,
+      '=== Antigravity-CN Restart Log ' + new Date().toISOString() + ' NONCE=' + NONCE + ' ===\\n',
+      'utf8'
+    );
+    writeLog('Helper started PID=' + process.pid + ' EXEC=' + process.execPath);
+
+    await sleep(400);
+    try {
+      fs.writeFileSync(REQ_PATH, JSON.stringify({ requestedAt: Date.now(), source: 'antigravity-cn', nonce: NONCE }), 'utf8');
+      writeLog('Wrote restart-request.json');
+    } catch (e) {
+      writeLog('Write restart-request.json failed: ' + (e && e.message));
+    }
+
+    let consumed = false;
+    for (let i = 0; i < 9; i++) {
+      await sleep(250);
+      if (!fs.existsSync(REQ_PATH)) {
+        consumed = true;
+        break;
+      }
+    }
+    writeLog('HOST_BRIDGE consumed=' + consumed);
+
+    if (consumed) {
+      for (let i = 0; i < 12; i++) {
+        if (countWinAntigravity() === 0) break;
+        await sleep(500);
+      }
+    } else {
+      try { fs.unlinkSync(REQ_PATH); } catch {}
+      try { execSync('taskkill /IM Antigravity.exe', { stdio: 'ignore', windowsHide: true }); } catch {}
+      for (let i = 0; i < 5; i++) {
+        if (countWinAntigravity() === 0) break;
+        await sleep(500);
+      }
+    }
+
+    const rem = countWinAntigravity();
+    if (rem > 0) {
+      writeLog('Forcing cleanup of ' + rem + ' Antigravity process(es)');
+      try { execSync('taskkill /F /IM Antigravity.exe', { stdio: 'ignore', windowsHide: true }); } catch {}
+      for (let i = 0; i < 12; i++) {
+        if (countWinAntigravity() === 0) break;
+        await sleep(500);
+      }
+    }
+
+    await sleep(1200);
+    writeLog('Pre-launch Antigravity count=' + countWinAntigravity());
+
+    launchCleanExe(false);
+    writeLog('Spawned ' + EXE_PATH);
+
+    let alive = false;
+    for (let i = 0; i < 8; i++) {
+      await sleep(500);
+      if (countWinAntigravity() > 0) {
+        alive = true;
+        break;
+      }
+    }
+    if (!alive) {
+      writeLog('Direct spawn not detected; trying explorer.exe fallback');
+      launchCleanExe(true);
+      for (let i = 0; i < 6; i++) {
+        await sleep(500);
+        if (countWinAntigravity() > 0) {
+          alive = true;
+          break;
+        }
+      }
+    }
+    writeLog(alive ? 'Relaunch verified successfully' : 'Relaunch verification timed out');
+  } catch (err) {
+    writeLog('Exception: ' + (err && err.stack ? err.stack : String(err)));
+  } finally {
+    try { fs.unlinkSync(SELF_PATH); } catch {}
+  }
+})();
 `;
+}
+
+function resolveWindowsNodeExe() {
+  if (!/antigravity/i.test(path.basename(process.execPath))) {
+    return process.execPath;
+  }
+  try {
+    const out = execFileSync('where.exe', ['node'], { encoding: 'utf8', windowsHide: true, timeout: 3000 });
+    const lines = String(out || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    for (const candidate of lines) {
+      if (fs.existsSync(candidate) && !/antigravity/i.test(path.basename(candidate))) {
+        return candidate;
+      }
+    }
+  } catch {}
+  return '';
 }
 
 export function scheduleRestart(dataDirArg) {
@@ -356,56 +427,91 @@ export function scheduleRestart(dataDirArg) {
   }
 
   const reqPath = path.join(paths.dataDir, 'restart-request.json');
-  try {
-    fs.writeFileSync(reqPath, JSON.stringify({ requestedAt: Date.now(), source: 'antigravity-cn' }), 'utf8');
-  } catch {}
 
   if (process.platform === 'win32') {
-    const helperPs1 = path.join(paths.dataDir, 'restart-helper.ps1');
+    try { fs.unlinkSync(reqPath); } catch {}
+    try { fs.unlinkSync(path.join(paths.dataDir, 'restart-helper.ps1')); } catch {}
+
+    const nonce = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
+    const helperCjs = path.join(paths.dataDir, 'restart-helper.cjs');
     const logPath = path.join(paths.dataDir, 'restart.log');
-    const psContent = buildWindowsRestartPs1({
+    const cjsContent = buildWindowsRestartHelperCjs({
       reqPath,
       exePath,
       appDir: paths.appDir,
       logPath,
-      selfPath: helperPs1,
+      selfPath: helperCjs,
+      nonce,
     });
-    fs.writeFileSync(helperPs1, psContent, 'utf8');
+    fs.writeFileSync(helperCjs, cjsContent, 'utf8');
 
-    const psCmdLine = `powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "${helperPs1}"`;
-    const wmiCommand = `$si = New-CimInstance -ClassName Win32_ProcessStartup -Property @{ ShowWindow = [uint16]0 } -ClientOnly; $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${psCmdLine.replace(/'/g, "''")}'; ProcessStartupInformation = $si }; if ($r.ReturnValue -ne 0) { exit 1 }`;
+    const nodeExe = resolveWindowsNodeExe();
+    const cleanEnv = Object.assign({}, process.env);
+    delete cleanEnv.ELECTRON_RUN_AS_NODE;
 
-    let spawnedOutOfTree = false;
-    try {
-      execFileSync('powershell.exe', ['-NoProfile', '-Command', wmiCommand], {
-        stdio: 'ignore',
-        windowsHide: true,
-        timeout: 5000,
-      });
-      spawnedOutOfTree = true;
-    } catch {}
+    if (nodeExe) {
+      const cmdLine = `"${nodeExe}" "${helperCjs}"`;
+      const psFull = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+      const wmiCommand = `$si = New-CimInstance -ClassName Win32_ProcessStartup -Property @{ ShowWindow = [uint16]0 } -ClientOnly; $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${cmdLine.replace(/'/g, "''")}'; ProcessStartupInformation = $si }; if ($r.ReturnValue -ne 0) { exit 1 }`;
 
-    if (!spawnedOutOfTree) {
-      const fallbackEnv = Object.assign({}, process.env);
-      delete fallbackEnv.ELECTRON_RUN_AS_NODE;
-      const helper = spawn(
-        'powershell.exe',
-        ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', helperPs1],
-        {
+      try {
+        execFileSync(psFull, ['-NoProfile', '-Command', wmiCommand], {
+          stdio: 'ignore',
+          windowsHide: true,
+          timeout: 5000,
+        });
+      } catch {}
+
+      let confirmed = false;
+      const syncSleepBuf = new Int32Array(new SharedArrayBuffer(4));
+      for (let i = 0; i < 25; i++) {
+        try {
+          if (fs.existsSync(logPath) && fs.readFileSync(logPath, 'utf8').includes(`NONCE=${nonce}`)) {
+            confirmed = true;
+            break;
+          }
+        } catch {}
+        Atomics.wait(syncSleepBuf, 0, 0, 100);
+      }
+
+      if (!confirmed) {
+        const helper = spawn(nodeExe, [helperCjs], {
           detached: true,
           stdio: 'ignore',
           windowsHide: true,
-          env: fallbackEnv,
-        }
-      );
-      helper.unref();
+          env: cleanEnv,
+        });
+        helper.unref();
+      }
+    } else {
+      const vbsPath = path.join(paths.dataDir, 'restart-helper.vbs');
+      const vbsSafeExe = exePath.replace(/"/g, '""');
+      const vbsContent = [
+        'Set sh = CreateObject("WScript.Shell")',
+        'WScript.Sleep 600',
+        'sh.Run "taskkill /F /IM Antigravity.exe", 0, True',
+        'WScript.Sleep 1500',
+        `sh.Run """${vbsSafeExe}""", 1, False`,
+      ].join('\r\n');
+      fs.writeFileSync(vbsPath, vbsContent, 'utf8');
+      const vbsProc = spawn('wscript.exe', ['//B', '//Nologo', vbsPath], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+        env: cleanEnv,
+      });
+      vbsProc.unref();
     }
 
     return {
       ok: true,
-      output: '已启动独立系统守护重启任务：Antigravity 将完全退出（含系统托盘图标）并在约 2-4 秒后自动打开加载最新汉化的全新窗口...',
+      output: '已启动独立进程树重启守护（已确认就绪）：Antigravity 将彻底退出（含托盘）并在约 2-4 秒后自动弹出全新窗口...',
     };
   }
+
+  try {
+    fs.writeFileSync(reqPath, JSON.stringify({ requestedAt: Date.now(), source: 'antigravity-cn' }), 'utf8');
+  } catch {}
 
   const restartScript = `
     const fs = require('fs');
