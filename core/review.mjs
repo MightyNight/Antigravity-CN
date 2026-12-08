@@ -1,9 +1,12 @@
 import fs from 'fs';
+import path from 'path';
 import vm from 'vm';
 import crypto from 'crypto';
+import { execFileSync } from 'child_process';
 import { pathToFileURL } from 'url';
-import * as asar from '@electron/asar';
+import * as asar from './asar-lite.mjs';
 import { resolvePaths } from './paths.mjs';
+import { loadCoreDictionary } from './dict-loader.mjs';
 import { INJECTION_START, INJECTION_END, injectTranslation } from './inject.mjs';
 import { restoreEnglish, canRestoreFromBackup } from './restore.mjs';
 
@@ -26,7 +29,17 @@ export async function runReview(dataDirArg) {
     preloadContent.indexOf(INJECTION_END)
   );
 
+  const mockShadowRoot = {
+    nodeType: 11,
+    childNodes: [{ nodeType: 3, nodeValue: 'Settings', isConnected: true, parentElement: { nodeType: 1, tagName: 'SPAN', className: '', isContentEditable: false, closest: () => null } }],
+  };
+  const MockElement = function() {};
+  MockElement.prototype = {
+    attachShadow: () => mockShadowRoot,
+  };
+
   const sandbox = {
+    Element: MockElement,
     document: {
       documentElement: { nodeType: 1, tagName: 'HTML', childNodes: [], getAttribute: () => null, setAttribute: () => {} },
       body: { nodeType: 1, tagName: 'BODY', childNodes: [], getAttribute: () => null, setAttribute: () => {} },
@@ -40,14 +53,15 @@ export async function runReview(dataDirArg) {
   };
 
   const wrappedCode = `
-let translateTextFunc, translateNodeFunc, shouldSkipElemFunc, parseQuotaDataFunc, parseQuotaSummaryFunc, restoreAllFunc;
-${injectionCode.replace('(function() {', '(function() {\n  translateTextFunc = translateText;\n  translateNodeFunc = translateNode;\n  shouldSkipElemFunc = shouldSkipElement;\n  parseQuotaDataFunc = parseQuotaData;\n  parseQuotaSummaryFunc = parseQuotaSummary;\n  restoreAllFunc = restoreAllTranslations;')}
+let translateTextFunc, translateNodeFunc, shouldSkipElemFunc, parseQuotaDataFunc, parseQuotaSummaryFunc, restoreAllFunc, matchTypedFunc;
+${injectionCode.replace('(function() {', '(function() {\n  translateTextFunc = translateText;\n  translateNodeFunc = translateNode;\n  shouldSkipElemFunc = shouldSkipElement;\n  parseQuotaDataFunc = parseQuotaData;\n  parseQuotaSummaryFunc = parseQuotaSummary;\n  restoreAllFunc = restoreAllTranslations;\n  matchTypedFunc = matchTypedTemplates;')}
 this.translateText = translateTextFunc;
 this.translateNode = translateNodeFunc;
 this.shouldSkipElement = shouldSkipElemFunc;
 this.parseQuotaData = parseQuotaDataFunc;
 this.parseQuotaSummary = parseQuotaSummaryFunc;
 this.restoreAllTranslations = restoreAllFunc;
+this.matchTypedTemplates = matchTypedFunc;
 `;
 
   vm.createContext(sandbox);
@@ -59,6 +73,7 @@ this.restoreAllTranslations = restoreAllFunc;
   const parseQuotaData = sandbox.parseQuotaData;
   const parseQuotaSummary = sandbox.parseQuotaSummary;
   const restoreAllTranslations = sandbox.restoreAllTranslations;
+  const matchTypedTemplates = sandbox.matchTypedTemplates;
 
   let totalTests = 0;
   let passedTests = 0;
@@ -405,6 +420,59 @@ this.restoreAllTranslations = restoreAllFunc;
     '防降级还原校验 (canRestoreFromBackup) 正常工作',
     typeof canRestoreFromBackup === 'function' && Boolean(backupCheck && typeof backupCheck.ok === 'boolean')
   );
+
+  // P1 专项回归测试
+  const integrityRes = asar.verifyAsarIntegrity(paths.asarFile, ['package.json', 'dist/preload.js', 'dist/menu.js', 'dist/ipcHandlers.js', 'dist/updater.js']);
+  assert('asar-lite 块级 SHA-256 integrity 校验全部通过', integrityRes.ok === true && integrityRes.checkedCount === 5);
+
+  const shardedDict = loadCoreDictionary(paths.coreDir);
+  assert(`分片词库规模达标 (>= 4,500 条，当前 ${Object.keys(shardedDict).length} 条)`, Object.keys(shardedDict).length >= 4500);
+
+  assert(
+    '类型化模板编译器与首字符 O(1) 路由正确转换动态次数与时长',
+    matchTypedTemplates('5 files changed') === '5 个文件已更改' &&
+      matchTypedTemplates('Thought for 12s') === '思考用时 12s' &&
+      translateText('3 items') === '3 项'
+  );
+
+  const splitParent = { nodeType: 1, tagName: 'SPAN', className: '', isContentEditable: false, closest: () => null };
+  const sChild1 = { nodeType: 1, tagName: 'SPAN', className: '', isContentEditable: false, closest: () => null, childNodes: [] };
+  const sChild2 = { nodeType: 1, tagName: 'SPAN', className: '', isContentEditable: false, closest: () => null, childNodes: [] };
+  const sTn1 = { nodeType: 3, nodeValue: '5', isConnected: true, parentElement: sChild1 };
+  const sTn2 = { nodeType: 3, nodeValue: ' files changed', isConnected: true, parentElement: sChild2 };
+  sChild1.childNodes = [sTn1];
+  sChild2.childNodes = [sTn2];
+  splitParent.childNodes = [sChild1, sChild2];
+  translateNode(splitParent);
+  const splitTranslated = sTn1.nodeValue === '5 个文件已更改' && sTn2.nodeValue === '';
+  restoreAllTranslations();
+  const splitRestored = sTn1.nodeValue === '5' && sTn2.nodeValue === ' files changed';
+  assert('React 拆节点整体重组与 WeakMap 逐节点还原', splitTranslated && splitRestored);
+
+  const attachedShadow = new MockElement().attachShadow({ mode: 'open' });
+  assert(
+    'Shadow DOM attachShadow 穿透钩子生效并自动翻译 open ShadowRoot',
+    MockElement.prototype.__agyCnShadowHooked === true && attachedShadow.childNodes[0].nodeValue === '设置'
+  );
+
+  assert(
+    '主进程 dist/ipcHandlers.js 已注入影子菜单代理 (Menu.prototype.popup) 与 Swarm plugin:// 子框架钩子',
+    ipcJsText.includes('Antigravity I18n Host Bridge') &&
+      ipcJsText.includes('MenuMod.prototype.popup') &&
+      ipcJsText.includes("u.indexOf('plugin://')")
+  );
+
+  const updaterJsText = asar.extractFile(paths.asarFile, 'dist/updater.js').toString('utf8');
+  assert('主进程 dist/updater.js 已注入一次性更新自愈桥', updaterJsText.includes('Antigravity Updater Bridge'));
+
+  let helperSyntaxOk = true;
+  try {
+    execFileSync(process.execPath, ['-c', path.join(paths.coreDir, 'macos-dual-track.mjs')], { stdio: 'ignore' });
+    execFileSync(process.execPath, ['-c', path.join(paths.pluginRoot, 'hooks', 'post-update-heal.mjs')], { stdio: 'ignore' });
+  } catch {
+    helperSyntaxOk = false;
+  }
+  assert('macOS 双轨脚本与更新自愈脚本语法校验 (node -c) 通过', helperSyntaxOk);
 
   // 输入框内 contenteditable="false" 的命令 chip 保护测试
   const mockChip = {

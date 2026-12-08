@@ -2,23 +2,33 @@
 chcp 65001 >nul
 title Antigravity-CN 一键安装与汉化工具
 echo ========================================================
-echo   Antigravity-CN 一键安装与汉化工具 [v2.3.0]
+echo   Antigravity-CN 一键安装与汉化工具 [v3.0.0]
 echo   项目主页: https://github.com/MightyNight/Antigravity-CN
 echo ========================================================
 echo.
 cd /d "%~dp0"
 
+set "NODE_CMD="
 where node >nul 2>nul
-if errorlevel 1 goto ENSURE_NODE
-goto CHECK_COPY
+if not errorlevel 1 (
+    set "NODE_CMD=node"
+    goto CHECK_COPY
+)
 
-:ENSURE_NODE
-echo [提示] 未检测到 Node.js，正在启动一键自动安装向导...
+if exist "%LOCALAPPDATA%\Programs\antigravity\Antigravity.exe" (
+    set "ELECTRON_RUN_AS_NODE=1"
+    set "NODE_CMD=%LOCALAPPDATA%\Programs\antigravity\Antigravity.exe"
+    echo [提示] 未检测到全局 Node.js，已自动复用 Antigravity 内置运行时（零依赖）！
+    goto CHECK_COPY
+)
+
+echo [提示] 未检测到可用运行时，正在启动 Node.js 自动安装向导...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\ensure-node.ps1"
 if errorlevel 1 goto NO_NODE
 set "PATH=%ProgramFiles%\nodejs;%PATH%"
 where node >nul 2>nul
 if errorlevel 1 goto NO_NODE
+set "NODE_CMD=node"
 
 :CHECK_COPY
 set "TARGET=%USERPROFILE%\.gemini\config\plugins\Antigravity-CN"
@@ -32,21 +42,21 @@ if /I not "%~dp0"=="%TARGET%\" (
     echo [1/3] 当前已在插件目录中，跳过复制...
 )
 
-echo [2/3] 正在安装插件依赖...
+if exist "app\dist\panel.html" if exist "server\dist\server.mjs" (
+    echo [2/3] 检测到预打包零依赖运行包，跳过 npm install（离线可用）...
+    goto DO_INJECT
+)
+
+echo [2/3] 未检测到预打包产物，正在安装插件依赖并构建...
 call npm.cmd install --no-audit --no-fund
-if errorlevel 1 (
-    echo [提示] 正在切换国内 npmmirror 镜像重试...
-    call npm.cmd install --no-audit --no-fund --registry=https://registry.npmmirror.com
-    if errorlevel 1 goto ON_ERROR
-)
+if errorlevel 1 call npm.cmd install --no-audit --no-fund --registry=https://registry.npmmirror.com
+if errorlevel 1 goto ON_ERROR
+call npm.cmd run build
+if errorlevel 1 goto ON_ERROR
 
-if not exist "app\dist\panel.html" (
-    call npm.cmd run build
-    if errorlevel 1 goto ON_ERROR
-)
-
-echo [3/3] 正在注入汉化补丁到 Antigravity...
-node core\inject.mjs
+:DO_INJECT
+echo [3/3] 正在零依赖注入汉化补丁到 Antigravity...
+"%NODE_CMD%" core\inject.mjs
 if errorlevel 1 goto ON_ERROR
 
 echo.
@@ -59,7 +69,7 @@ echo 启动后可在左侧边栏点击「Antigravity-CN」开启自动更新、�
 goto FINISH
 
 :NO_NODE
-echo [错误] Node.js (>= 18) 尚未就绪。若刚完成安装，请重新双击本脚本或手动安装: https://nodejs.org/
+echo [错误] 运行时尚未就绪。请安装 Antigravity 或 Node.js (>= 18) 后重试: https://nodejs.org/
 goto FINISH
 
 :ON_ERROR

@@ -1,0 +1,14 @@
+{
+  "Complete Onboarding Step": "完成新手引导步骤",
+  "Copy full URL to clipboard": "复制完整 URL 到剪贴板",
+  "(Preview & Quota Heavy) Run a swarm: several agents working in parallel on one task": "（预览版 & 额度消耗大）运行 Swarm 智能体蜂群：多个智能体在同一任务上并行协同工作，各自拥有独立会话，通过共享留言板进行协作。当任务可以拆分为可同时执行的子任务，或需要第二双眼睛复核审查时使用。",
+  "ONLY for the native-swarm worker whose brief says it is the monitor": "仅供职责为 monitor 的原生 Swarm 智能体使用。定时检查整个 Swarm 是否陷入停滞，并唤醒能够解除阻碍的成员。协调器与其他工作智能体请勿加载此技能。",
+  "ONLY for the native-swarm worker whose brief says it is the narrator": "仅供职责为 narrator 的原生 Swarm 智能体使用。负责监听留言板并实时保持用户概览面板（view.json）的事实信息处于最新状态。协调器与其他工作智能体请勿加载此技能。",
+  "Keyboard shortcuts": "键盘快捷键",
+  "Keyboard shortcuts for quick navigation and control.": "用于快速定位、唤醒面板与控制智能体的全局快捷键清单。",
+  "Open Keyboard Shortcuts": "打开快捷键设置",
+  "Send messages with the keyboard's Enter key instead of starting a new line.": "使用键盘 Enter 键直接发送消息，而非换行。",
+  "Conversation copied as Markdown to clipboard": "已将对话以 Markdown 格式复制到剪贴板",
+  "Unlock the power of agent swarms.": "释放多智能体蜂群（Swarm）协同能力。",
+  "Coordinates a parallel swarm of agents using a blackboard.": "通过共享留言板协调多智能体蜂群并行作业。"
+}

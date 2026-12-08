@@ -58,12 +58,16 @@ jobs:
         if: steps.changelog.outputs.has_notes == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/Antigravity-CN-*.zip
+          files: |
+            dist/Antigravity-CN-*.zip
+            dist/SHA256SUMS.txt
           body_path: release_notes.md
 
       - name: Publish GitHub Release (fallback notes)
         if: steps.changelog.outputs.has_notes != 'true'
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/Antigravity-CN-*.zip
+          files: |
+            dist/Antigravity-CN-*.zip
+            dist/SHA256SUMS.txt
           generate_release_notes: true

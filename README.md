@@ -16,7 +16,9 @@
 Google Antigravity 的全英文 Settings（权限模式、编排器模型、快捷键、浏览器策略、工作区规则）对日常高效理解与精细调参存在一定门槛。最初只是想写个小脚本翻译设置页，但在实际使用中接连踩过**官方静默更新覆盖补丁、误替换通信字段导致对话假死、React 拆分节点与动态后缀漏翻**等坑。
 
 与市面上“一次性静态正则替换脚本”不同，**Antigravity-CN** 将这些实践工程化沉淀为完整的 **Antigravity 原生插件（Plugin）**：
-- 严格隔离聊天正文、代码块与通信流，内置 **43 项对抗性审查**与当前版本 **SHA-256 无损还原**；
+- 严格隔离聊天正文、代码块与通信流，内置 **51 项对抗性审查**与当前版本 **SHA-256 块级无损还原**；
+- **零外部依赖 · 开箱 5,100+ 词条**：内置 `core/asar-lite.mjs` 增量补丁器与预打包单文件 MCP Server，自动复用宿主 `Antigravity` 运行时，离线 ZIP 双击即可运行；
+- **全表面覆盖**：主进程影子菜单代理覆盖原生右键菜单、Swarm `plugin://` 子框架与 Shadow DOM 穿透；macOS 提供 `--launch-signed`（零改包保公证）与 `--clone-app`（独立副本）双轨方案；
 - **纯本地离线 · 零账号风险**：不提取 OAuth Token、不做多账号切换或免 TUN 代理；双行额度条默认仅读取本地缓存（仅手动点击刷新才按需刷新），绝不高频轮询私有接口。
 - 通过 **MCP App 侧边栏图形面板 + `SessionStart` 钩子**，在官方升级后自动检测并重注补丁，同时内置 **0 Token 左侧栏双行额度进度条**（实时显示 Gemini / Claude 剩余额度）；
 - 配合实时前端主包（`/main.js`）增量扫描器与原生 `antigravity-cn` Skill，让本地化可随客户端版本持续自愈演进（已适配 **Antigravity v2.38.0**）。
@@ -73,11 +75,11 @@ curl -fsSL https://raw.githubusercontent.com/MightyNight/Antigravity-CN/main/ins
 
 ### 方式二：下载一键安装包（免命令行）
 
-1. 前往 [**Releases 最新版本页**](https://github.com/MightyNight/Antigravity-CN/releases/latest) 下载 `Antigravity-CN-v2.3.0.zip`；
+1. 前往 [**Releases 最新版本页**](https://github.com/MightyNight/Antigravity-CN/releases/latest) 下载 `Antigravity-CN-v3.0.0.zip`；
 2. 解压后，双击运行文件夹内的 **`一键安装.bat`**（自动检测并补装 Node.js、复制到插件目录、安装依赖并完成首次汉化注入）；
 3. **完全退出并重启 Antigravity**（Windows 请在右下角托盘右键退出后重开）。
 
-> 🍎 **macOS 提示**：由于会向 `app.asar` 注入汉化代码，若您开启了 ASAR 完整性校验，请注意盲目执行 `codesign --force --deep --sign -` 会破坏官方 Apple 公证签名并导致应用内自动更新（ShipIt）验签失败；注入脚本会自动进行只读 Fuse 检测并给出提示。
+> 🍎 **macOS 双轨方案（推荐）**：为避免直接改包影响 Apple 公证与官方 ShipIt 更新，新增 `node core/macos-dual-track.mjs --launch-signed`（匿名管道零改包，100% 保留官方签名）与 `--clone-app`（克隆独立中文副本至 `~/Applications/Antigravity 中文.app` 并自动更新 `ElectronAsarIntegrity`）。`inject.mjs` 也会在改包前执行只读 Fuse 检测并给出安全提示。
 
 ### 方式三：手动克隆安装
 

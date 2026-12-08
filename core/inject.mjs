@@ -4,9 +4,10 @@ import path from 'path';
 import crypto from 'crypto';
 import { execFileSync } from 'child_process';
 import { pathToFileURL } from 'url';
-import * as asar from '@electron/asar';
+import * as asar from './asar-lite.mjs';
 import { resolvePaths, readAppVersion } from './paths.mjs';
 import { isNonTranslatableProperNoun } from './proper-nouns.mjs';
+import { loadCoreDictionary } from './dict-loader.mjs';
 
 export const INJECTION_START = '// --- Antigravity Translation Injection ---';
 export const INJECTION_END = '// --- End Injection ---';
@@ -62,7 +63,7 @@ export function buildInjectionCode(coreDir = resolvePaths().coreDir, dataDir = r
     }
   } catch {}
 
-  const coreDict = JSON.parse(fs.readFileSync(dictPath, 'utf8'));
+  const coreDict = loadCoreDictionary(coreDir);
   let userDict = {};
   try {
     if (fs.existsSync(userDictPath)) {
@@ -253,103 +254,307 @@ function applyMenuTranslations(m) {
 }
 // --- End Menu I18n ---`;
 
-const IPC_HELPER = `// --- Antigravity I18n IPC ---
+const HOST_BRIDGE_START = '// --- Antigravity I18n Host Bridge ---';
+const HOST_BRIDGE_END = '// --- End I18n Host Bridge ---';
+const UPDATER_BRIDGE_START = '// --- Antigravity Updater Bridge ---';
+const UPDATER_BRIDGE_END = '// --- End Updater Bridge ---';
+
+function buildHostBridge(pluginRootPath) {
+  return `${HOST_BRIDGE_START}
 (function() {
-    if (globalThis.__agyCnIpcRegistered) return;
-    globalThis.__agyCnIpcRegistered = true;
+    if (globalThis.__agyCnHostBridgeRegistered) return;
+    globalThis.__agyCnHostBridgeRegistered = true;
     try {
         var electronMod = require('electron');
         var fsMod = require('fs');
         var pathMod = require('path');
         var osMod = require('os');
         var ipcMain = electronMod && electronMod.ipcMain;
-        if (!ipcMain) return;
+        var appMod = electronMod && electronMod.app;
+        var MenuMod = electronMod && electronMod.Menu;
+        var MenuItemMod = electronMod && electronMod.MenuItem;
+        var TrayMod = electronMod && electronMod.Tray;
+        var dialogMod = electronMod && electronMod.dialog;
+
         function getDataDir() {
             var home = (process && process.env && (process.env.USERPROFILE || process.env.HOME)) || osMod.homedir();
             return pathMod.join(home, '.gemini', 'config', 'plugins', 'Antigravity-CN', '.data');
         }
-        ipcMain.on('agy-cn:get-config-sync', function(ev) {
+        function readCfgSafe() {
             try {
                 var cfgPath = pathMod.join(getDataDir(), 'config.json');
-                if (fsMod.existsSync(cfgPath)) {
-                    ev.returnValue = JSON.parse(fsMod.readFileSync(cfgPath, 'utf8'));
-                    return;
-                }
+                if (fsMod.existsSync(cfgPath)) return JSON.parse(fsMod.readFileSync(cfgPath, 'utf8')) || {};
             } catch (e) {}
-            ev.returnValue = {};
-        });
-        ipcMain.on('agy-cn:record-missed', function(_ev, items) {
+            return {};
+        }
+        function isCnEnabled() {
+            var c = readCfgSafe();
+            return c.enableTranslation !== false;
+        }
+
+        if (ipcMain && !globalThis.__agyCnIpcRegistered) {
+            globalThis.__agyCnIpcRegistered = true;
+            ipcMain.on('agy-cn:get-config-sync', function(ev) {
+                ev.returnValue = readCfgSafe();
+            });
+            ipcMain.on('agy-cn:record-missed', function(_ev, items) {
+                try {
+                    if (!Array.isArray(items) || items.length === 0) return;
+                    var dataDir = getDataDir();
+                    fsMod.mkdirSync(dataDir, { recursive: true });
+                    var missedPath = pathMod.join(dataDir, 'runtime-missed.json');
+                    var existing = [];
+                    if (fsMod.existsSync(missedPath)) {
+                        try {
+                            var parsed = JSON.parse(fsMod.readFileSync(missedPath, 'utf8'));
+                            if (Array.isArray(parsed)) existing = parsed;
+                        } catch (e) {}
+                    }
+                    var merged = new Set(existing);
+                    for (var i = 0; i < items.length; i++) {
+                        if (merged.size >= 150) break;
+                        var s = typeof items[i] === 'string' ? items[i].trim() : '';
+                        if (s && s.length >= 2 && s.length <= 120) merged.add(s);
+                    }
+                    fsMod.writeFileSync(missedPath, JSON.stringify(Array.from(merged), null, 2), 'utf8');
+                } catch (e) {}
+            });
+        }
+
+        // 受控白名单影子菜单译表（仅翻译原生固定菜单项，绝不篡改用户工作区/文件名或原菜单英文 label）
+        var _shadowMenuDict = {
+            'File': '文件', 'Edit': '编辑', 'View': '视图', 'Window': '窗口', 'Help': '帮助',
+            'Undo': '撤销', 'Redo': '重做', 'Cut': '剪切', 'Copy': '复制', 'Paste': '粘贴',
+            'Paste and Match Style': '粘贴并匹配样式', 'Delete': '删除', 'Select All': '全选',
+            'Reload': '重新加载', 'Force Reload': '强制重新加载', 'Toggle Developer Tools': '切换开发者工具',
+            'Inspect Element': '检查元素', 'Inspect': '检查',
+            'Actual Size': '实际大小', 'Reset Zoom': '重置缩放', 'Zoom In': '放大', 'Zoom Out': '缩小',
+            'Toggle Full Screen': '切换全屏', 'Minimize': '最小化', 'Maximize': '最大化', 'Unmaximize': '还原大小',
+            'Zoom': '缩放', 'Bring All to Front': '前置全部窗口', 'Close Window': '关闭窗口', 'Close': '关闭',
+            'Quit': '退出', 'Exit': '退出', 'About': '关于', 'Learn More': '了解更多', 'Services': '服务',
+            'Hide': '隐藏', 'Hide Others': '隐藏其他', 'Show All': '全部显示',
+            'New Window': '新建窗口', 'Open in New Window': '在新窗口打开', 'Copy Path': '复制路径',
+            'Copy Relative Path': '复制相对路径', 'Reveal in File Explorer': '在文件资源管理器中显示',
+            'Reveal in Finder': '在访达中显示', 'Open in Terminal': '在终端中打开',
+            'Rename': '重命名', 'Pin': '固定', 'Unpin': '取消固定', 'Archive': '归档', 'Unarchive': '取消归档',
+            'Duplicate': '创建副本', 'Refresh': '刷新', 'Settings': '设置', 'Check for Updates...': '检查更新...'
+        };
+        function trMenuLabel(lbl) {
+            if (!lbl || typeof lbl !== 'string') return lbl;
+            if (_shadowMenuDict[lbl]) return _shadowMenuDict[lbl];
+            var clean = lbl.replace(/&/g, '');
+            if (_shadowMenuDict[clean]) return _shadowMenuDict[clean];
+            return lbl;
+        }
+        function cloneShadowMenu(menu) {
+            if (!menu || !Array.isArray(menu.items) || !MenuMod || !MenuItemMod) return menu;
+            if (menu.__agyCnShadow) return menu;
+            var shadow = new MenuMod();
+            shadow.__agyCnShadow = true;
+            for (var i = 0; i < menu.items.length; i++) {
+                var orig = menu.items[i];
+                var opts = {
+                    type: orig.type,
+                    role: orig.role,
+                    enabled: orig.enabled,
+                    visible: orig.visible,
+                    checked: orig.checked,
+                    accelerator: orig.accelerator,
+                    sublabel: orig.sublabel,
+                    toolTip: orig.toolTip,
+                    id: orig.id,
+                };
+                if (orig.label) opts.label = trMenuLabel(orig.label);
+                if (orig.submenu) opts.submenu = cloneShadowMenu(orig.submenu);
+                if (typeof orig.click === 'function' && !orig.role) {
+                    opts.click = (function(origItem) {
+                        return function(mi, bw, ev) { return origItem.click(origItem, bw, ev); };
+                    })(orig);
+                }
+                shadow.append(new MenuItemMod(opts));
+            }
+            return shadow;
+        }
+        if (MenuMod && MenuItemMod && !MenuMod.__agyCnShadowWrapped) {
+            MenuMod.__agyCnShadowWrapped = true;
+            var origSetAppMenu = MenuMod.setApplicationMenu.bind(MenuMod);
+            MenuMod.setApplicationMenu = function(m) {
+                if (m && isCnEnabled()) {
+                    try { return origSetAppMenu(cloneShadowMenu(m)); } catch (e) {}
+                }
+                return origSetAppMenu(m);
+            };
+            var origPopup = MenuMod.prototype.popup;
+            MenuMod.prototype.popup = function(opts) {
+                if (isCnEnabled() && !this.__agyCnShadow) {
+                    try { return origPopup.call(cloneShadowMenu(this), opts); } catch (e) {}
+                }
+                return origPopup.call(this, opts);
+            };
+        }
+        if (TrayMod && TrayMod.prototype && !TrayMod.prototype.__agyCnShadowWrapped) {
+            TrayMod.prototype.__agyCnShadowWrapped = true;
+            var origSetCtx = TrayMod.prototype.setContextMenu;
+            TrayMod.prototype.setContextMenu = function(m) {
+                if (m && isCnEnabled()) {
+                    try { return origSetCtx.call(this, cloneShadowMenu(m)); } catch (e) {}
+                }
+                return origSetCtx.call(this, m);
+            };
+        }
+
+        // Swarm plugin:// 子框架自动注入
+        var cachedEngineCode = null;
+        function getSubframeEngineCode() {
+            if (cachedEngineCode !== null) return cachedEngineCode;
             try {
-                if (!Array.isArray(items) || items.length === 0) return;
-                var dataDir = getDataDir();
-                fsMod.mkdirSync(dataDir, { recursive: true });
-                var missedPath = pathMod.join(dataDir, 'runtime-missed.json');
-                var existing = [];
-                if (fsMod.existsSync(missedPath)) {
-                    try {
-                        var parsed = JSON.parse(fsMod.readFileSync(missedPath, 'utf8'));
-                        if (Array.isArray(parsed)) existing = parsed;
-                    } catch (e) {}
+                var preloadFile = pathMod.join(__dirname, 'preload.js');
+                if (fsMod.existsSync(preloadFile)) {
+                    var txt = fsMod.readFileSync(preloadFile, 'utf8');
+                    var sIdx = txt.indexOf(${JSON.stringify(INJECTION_START)});
+                    var eIdx = txt.indexOf(${JSON.stringify(INJECTION_END)});
+                    if (sIdx !== -1 && eIdx !== -1) {
+                        cachedEngineCode = 'if(!window.__agyCnFramePatched){window.__agyCnFramePatched=true;' + txt.slice(sIdx, eIdx + ${INJECTION_END.length}) + '}';
+                        return cachedEngineCode;
+                    }
                 }
-                var merged = new Set(existing);
-                for (var i = 0; i < items.length; i++) {
-                    if (merged.size >= 150) break;
-                    var s = typeof items[i] === 'string' ? items[i].trim() : '';
-                    if (s && s.length >= 2 && s.length <= 120) merged.add(s);
-                }
-                fsMod.writeFileSync(missedPath, JSON.stringify(Array.from(merged), null, 2), 'utf8');
             } catch (e) {}
-        });
+            cachedEngineCode = '';
+            return '';
+        }
+        if (appMod && typeof appMod.on === 'function' && !globalThis.__agyCnSwarmHooked) {
+            globalThis.__agyCnSwarmHooked = true;
+            appMod.on('web-contents-created', function(_ev, wc) {
+                try {
+                    if (!wc || typeof wc.on !== 'function') return;
+                    wc.on('did-frame-finish-load', function() {
+                        try {
+                            if (!isCnEnabled()) return;
+                            var mf = wc.mainFrame;
+                            if (!mf || !Array.isArray(mf.framesInSubtree)) return;
+                            var code = getSubframeEngineCode();
+                            if (!code) return;
+                            for (var i = 0; i < mf.framesInSubtree.length; i++) {
+                                var f = mf.framesInSubtree[i];
+                                if (!f || f === mf) continue;
+                                var u = String(f.url || '');
+                                if (u.indexOf('plugin://') === 0 && u.indexOf('antigravity-cn') === -1 && typeof f.executeJavaScript === 'function') {
+                                    f.executeJavaScript(code).catch(function() {});
+                                }
+                            }
+                        } catch (e) {}
+                    });
+                } catch (e) {}
+            });
+        }
     } catch (e) {}
 })();
-// --- End I18n IPC ---`;
+${HOST_BRIDGE_END}`;
+}
 
-function patchNativeFiles(distDir) {
-  const menuJsPath = path.join(distDir, 'menu.js');
-  if (fs.existsSync(menuJsPath)) {
-    let menuJsContent = fs.readFileSync(menuJsPath, 'utf8');
-    if (menuJsContent.includes('// --- Antigravity Menu I18n ---')) {
-      menuJsContent = menuJsContent.replace(/\/\/ --- Antigravity Menu I18n ---[\s\S]*?\/\/ --- End Menu I18n ---/g, '').trimEnd();
-    } else if (menuJsContent.includes('_menuI18n')) {
-      const idx = menuJsContent.indexOf('\nconst _menuI18n = {');
-      if (idx !== -1) menuJsContent = menuJsContent.slice(0, idx).trimEnd();
+function applyTextMap(content, replacements) {
+  let out = content;
+  let modified = false;
+  for (const [search, replace] of Object.entries(replacements || {})) {
+    if (out.includes(search)) {
+      out = out.split(search).join(replace);
+      modified = true;
     }
+  }
+  return { content: out, modified };
+}
 
-    if (!menuJsContent.includes('applyMenuTranslations(menu);')) {
-      menuJsContent = menuJsContent.replace(
+function patchNativeFilesMemory(extractFn, pluginRootPath) {
+  const updates = {};
+
+  const readAsarText = (rel) => {
+    try {
+      return extractFn(rel).toString('utf8');
+    } catch {
+      return null;
+    }
+  };
+
+  let menuJs = readAsarText('dist/menu.js');
+  if (menuJs !== null) {
+    if (menuJs.includes('// --- Antigravity Menu I18n ---')) {
+      menuJs = menuJs.replace(/\/\/ --- Antigravity Menu I18n ---[\s\S]*?\/\/ --- End Menu I18n ---/g, '').trimEnd();
+    } else if (menuJs.includes('_menuI18n')) {
+      const idx = menuJs.indexOf('\nconst _menuI18n = {');
+      if (idx !== -1) menuJs = menuJs.slice(0, idx).trimEnd();
+    }
+    if (!menuJs.includes('applyMenuTranslations(menu);')) {
+      menuJs = menuJs.replace(
         /item\.label === submenuLabel/g,
         'item.label === submenuLabel || (submenuLabel === "File" && item.label === "文件") || (submenuLabel === "Help" && item.label === "帮助")'
       );
-      menuJsContent = menuJsContent.replace(
+      menuJs = menuJs.replace(
         /electron_1\.Menu\.setApplicationMenu\(menu\);/g,
         'applyMenuTranslations(menu); electron_1.Menu.setApplicationMenu(menu);'
       );
     }
-
-    menuJsContent = menuJsContent + '\n' + MENU_HELPER + '\n';
-    fs.writeFileSync(menuJsPath, menuJsContent, 'utf8');
+    menuJs = applyTextMap(menuJs + '\n' + MENU_HELPER + '\n', NATIVE_PATCH_TABLES['menu.js']).content;
+    updates['dist/menu.js'] = menuJs;
     console.log('      ✓ 已更新原生顶部菜单汉化逻辑: menu.js');
-
-    replaceInFile(menuJsPath, NATIVE_PATCH_TABLES['menu.js']);
   }
 
-  replaceInFile(path.join(distDir, 'ideInstall', 'wizardHtml.js'), NATIVE_PATCH_TABLES['ideInstall/wizardHtml.js']);
-  replaceInFile(path.join(distDir, 'ipcHandlers.js'), NATIVE_PATCH_TABLES['ipcHandlers.js']);
+  for (const rel of ['ideInstall/wizardHtml.js', 'tray.js', 'main.js']) {
+    const raw = readAsarText(`dist/${rel}`);
+    if (raw !== null) {
+      const r = applyTextMap(raw, NATIVE_PATCH_TABLES[rel]);
+      if (r.modified) {
+        updates[`dist/${rel}`] = r.content;
+        console.log(`      ✓ 已汉化原生文件: ${path.basename(rel)}`);
+      }
+    }
+  }
 
-  const ipcPath = path.join(distDir, 'ipcHandlers.js');
-  if (fs.existsSync(ipcPath)) {
-    let ipcContent = fs.readFileSync(ipcPath, 'utf8');
+  let ipcContent = readAsarText('dist/ipcHandlers.js');
+  if (ipcContent !== null) {
+    ipcContent = applyTextMap(ipcContent, NATIVE_PATCH_TABLES['ipcHandlers.js']).content;
     if (ipcContent.includes('// --- Antigravity I18n IPC ---')) {
       ipcContent = ipcContent.replace(/\/\/ --- Antigravity I18n IPC ---[\s\S]*?\/\/ --- End I18n IPC ---/g, '').trimEnd();
     }
-    ipcContent = ipcContent + '\n' + IPC_HELPER + '\n';
-    fs.writeFileSync(ipcPath, ipcContent, 'utf8');
-    console.log('      ✓ 已注入沙箱跨进程配置/漏词桥接: ipcHandlers.js');
+    if (ipcContent.includes(HOST_BRIDGE_START)) {
+      ipcContent = ipcContent.replace(new RegExp(HOST_BRIDGE_START + '[\\s\\S]*?' + HOST_BRIDGE_END, 'g'), '').trimEnd();
+    }
+    ipcContent = ipcContent + '\n' + buildHostBridge(pluginRootPath) + '\n';
+    updates['dist/ipcHandlers.js'] = ipcContent;
+    console.log('      ✓ 已注入主进程影子菜单代理 + Swarm 子帧 + 沙箱桥接: ipcHandlers.js');
   }
 
-  replaceInFile(path.join(distDir, 'updater.js'), NATIVE_PATCH_TABLES['updater.js']);
-  replaceInFile(path.join(distDir, 'tray.js'), NATIVE_PATCH_TABLES['tray.js']);
-  replaceInFile(path.join(distDir, 'main.js'), NATIVE_PATCH_TABLES['main.js']);
+  let updaterContent = readAsarText('dist/updater.js');
+  if (updaterContent !== null) {
+    updaterContent = applyTextMap(updaterContent, NATIVE_PATCH_TABLES['updater.js']).content;
+    if (updaterContent.includes(UPDATER_BRIDGE_START)) {
+      updaterContent = updaterContent.replace(new RegExp(UPDATER_BRIDGE_START + '[\\s\\S]*?' + UPDATER_BRIDGE_END, 'g'), '');
+    }
+    const healHook = `${UPDATER_BRIDGE_START}
+try {
+    var _agyHome = (process && process.env && (process.env.USERPROFILE || process.env.HOME)) || require('os').homedir();
+    var _agyRoot = require('path').join(_agyHome, '.gemini', 'config', 'plugins', 'Antigravity-CN');
+    var _agyCfgFile = require('path').join(_agyRoot, '.data', 'config.json');
+    var _agyCfg = require('fs').existsSync(_agyCfgFile) ? JSON.parse(require('fs').readFileSync(_agyCfgFile, 'utf8')) : {};
+    if (_agyCfg && _agyCfg.autoCheckAndApply) {
+        var _healScript = require('path').join(_agyRoot, 'hooks', 'post-update-heal.mjs');
+        if (require('fs').existsSync(_healScript)) {
+            var _hc = require('child_process').spawn(process.execPath, [_healScript], {
+                detached: true, stdio: 'ignore', windowsHide: true, env: Object.assign({}, process.env, { ELECTRON_RUN_AS_NODE: '1' })
+            });
+            _hc.unref();
+        }
+    }
+} catch (_agyErr) {}
+${UPDATER_BRIDGE_END}
+electron_updater_1.autoUpdater.quitAndInstall(`;
+    if (updaterContent.includes('electron_updater_1.autoUpdater.quitAndInstall(')) {
+      updaterContent = updaterContent.replace('electron_updater_1.autoUpdater.quitAndInstall(', () => healHook);
+      console.log('      ✓ 已注入一次性更新自愈桥: updater.js');
+    }
+    updates['dist/updater.js'] = updaterContent;
+  }
+
+  return updates;
 }
 
 export async function injectTranslation(dataDirArg) {
@@ -361,22 +566,18 @@ export async function injectTranslation(dataDirArg) {
   checkPendingUpdate(paths.appDir);
   checkMacOsAsarFuse(paths.appDir);
 
-  const unpackDir = path.join(os.tmpdir(), `antigravity-i18n-unpack-${process.pid}-${Date.now()}`);
+  const checkDir = path.join(os.tmpdir(), `antigravity-i18n-check-${process.pid}-${Date.now()}`);
   const tmpAsar = `${paths.asarFile}.tmp.${process.pid}`;
-  console.log('=== 开始 Antigravity 全量汉化优化与注入 ===\n');
+  console.log('=== 开始 Antigravity 零依赖增量汉化优化与注入 ===\n');
 
   try {
-    console.log('[1/6] 正在解包 app.asar...');
+    console.log('[1/5] 正在流式读取 app.asar 核心入口...');
     asar.uncacheAll();
-    asar.extractAll(paths.asarFile, unpackDir);
-
-    const distDir = path.join(unpackDir, 'dist');
-    const preloadPath = path.join(distDir, 'preload.js');
-    let preloadContent = fs.readFileSync(preloadPath, 'utf8');
+    let preloadContent = asar.extractFile(paths.asarFile, 'dist/preload.js').toString('utf8');
     const isAlreadyPatched = preloadContent.includes(INJECTION_START);
 
     if (!isAlreadyPatched) {
-      console.log('[2/6] 检测到全新官方版本，正在备份原始 app.asar 为 app.asar.bak...');
+      console.log('[2/5] 检测到全新官方版本，正在备份原始 app.asar 为 app.asar.bak...');
       fs.copyFileSync(paths.asarFile, paths.backupFile);
       const appVer = readAsarPackageVersion(paths.backupFile) || readAppVersion(paths, asar);
       const origHash = computeFileSha256(paths.backupFile);
@@ -387,13 +588,12 @@ export async function injectTranslation(dataDirArg) {
         'utf8'
       );
     } else {
-      console.log('[2/6] 检测到当前版本已含汉化，正在以纯净状态更新为最新词库...');
+      console.log('[2/5] 检测到当前版本已含汉化，正在以纯净状态更新为最新词库...');
     }
 
-    console.log('[3/6] 正在汉化 Electron 原生组件 (Menu, Tray, Dialogs, Wizard)...');
-    patchNativeFiles(distDir);
+    console.log('[3/5] 正在内存构建原生组件补丁与最新运行时引擎...');
+    const updates = patchNativeFilesMemory((rel) => asar.extractFile(paths.asarFile, rel), paths.pluginRoot);
 
-    console.log('[4/6] 正在构建运行时全量词库并注入 preload.js...');
     if (isAlreadyPatched) {
       const stripRe = new RegExp(INJECTION_START + '[\\s\\S]*?' + INJECTION_END, 'g');
       preloadContent = preloadContent.replace(stripRe, '').trimEnd();
@@ -404,35 +604,30 @@ export async function injectTranslation(dataDirArg) {
 
     const injectionCode = buildInjectionCode(paths.coreDir, paths.dataDir);
     const updatedPreload = preloadContent + '\n' + injectionCode + '\n';
-    fs.writeFileSync(preloadPath, updatedPreload, 'utf8');
-    console.log(`      ✓ 运行时翻译引擎成功注入 preload.js！(${(updatedPreload.length / 1024).toFixed(1)} KB)`);
+    updates['dist/preload.js'] = updatedPreload;
+    console.log(`      ✓ 运行时翻译引擎构建完成: preload.js (${(updatedPreload.length / 1024).toFixed(1)} KB)`);
 
-    console.log('[5/6] 正在校验 JavaScript 语法...');
-    execFileSync(process.execPath, ['-c', preloadPath], { stdio: 'inherit' });
-    console.log('      ✓ preload.js 语法检查通过！');
-    const menuJsPath = path.join(distDir, 'menu.js');
-    if (fs.existsSync(menuJsPath)) {
-      execFileSync(process.execPath, ['-c', menuJsPath], { stdio: 'inherit' });
-      console.log('      ✓ menu.js 语法检查通过！');
-    }
-    const ipcJsPath = path.join(distDir, 'ipcHandlers.js');
-    if (fs.existsSync(ipcJsPath)) {
-      execFileSync(process.execPath, ['-c', ipcJsPath], { stdio: 'inherit' });
-      console.log('      ✓ ipcHandlers.js 语法检查通过！');
+    console.log('[4/5] 正在校验 JavaScript 语法...');
+    fs.mkdirSync(checkDir, { recursive: true });
+    for (const rel of ['dist/preload.js', 'dist/menu.js', 'dist/ipcHandlers.js', 'dist/updater.js']) {
+      if (updates[rel]) {
+        const chkFile = path.join(checkDir, path.basename(rel));
+        fs.writeFileSync(chkFile, updates[rel], 'utf8');
+        execFileSync(process.execPath, ['-c', chkFile], { stdio: 'inherit' });
+        console.log(`      ✓ ${path.basename(rel)} 语法检查通过！`);
+      }
     }
 
-    console.log('[6/6] 正在原子重新打包 app.asar...');
-    const unpackGlob = resolveUnpackGlob(paths.unpackedDir);
-    await asar.createPackageWithOptions(
-      unpackDir,
-      tmpAsar,
-      unpackGlob ? { unpack: unpackGlob } : {}
-    );
+    console.log('[5/5] 正在通过零依赖 Append-Only 引擎原子写入 app.asar...');
+    asar.patchAsarFiles(paths.asarFile, updates, tmpAsar);
     const tmpStat = fs.statSync(tmpAsar);
     if (tmpStat.size < 1_000_000) {
       throw new Error(`生成的临时 app.asar 体积异常 (${tmpStat.size} bytes)，已中止替换！`);
     }
-    asar.uncacheAll();
+    const verify = asar.verifyAsarIntegrity(tmpAsar, Object.keys(updates));
+    if (!verify.ok) {
+      throw new Error(`ASAR 完整性校验失败 (${verify.failed}: ${verify.reason})，已中止替换！`);
+    }
     try {
       fs.renameSync(tmpAsar, paths.asarFile);
     } catch (renameErr) {
@@ -471,8 +666,8 @@ export async function injectTranslation(dataDirArg) {
     if (fs.existsSync(tmpAsar)) {
       try { fs.rmSync(tmpAsar, { force: true }); } catch {}
     }
-    if (fs.existsSync(unpackDir)) {
-      fs.rmSync(unpackDir, { recursive: true, force: true });
+    if (fs.existsSync(checkDir)) {
+      fs.rmSync(checkDir, { recursive: true, force: true });
     }
   }
 }

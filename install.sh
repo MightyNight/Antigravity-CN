@@ -19,16 +19,30 @@ install_node_prompt() {
   exit 1
 }
 
-if ! command -v node >/dev/null 2>&1; then
-  install_node_prompt
+RUNTIME_CMD="node"
+NODE_OK=0
+if command -v node >/dev/null 2>&1; then
+  NODE_MAJOR=$(node -p "parseInt(process.versions.node.split('.')[0], 10)")
+  if [ "$NODE_MAJOR" -ge 18 ]; then
+    NODE_OK=1
+    echo "[1/4] Node.js 检测通过: $(node -v)"
+  fi
 fi
 
-NODE_MAJOR=$(node -p "parseInt(process.versions.node.split('.')[0], 10)")
-if [ "$NODE_MAJOR" -lt 18 ]; then
-  echo "[错误] 需要 Node.js >= 18，当前版本为 $(node -v)"
-  install_node_prompt
+if [ "$NODE_OK" -eq 0 ]; then
+  if [ -x "/Applications/Antigravity.app/Contents/MacOS/Electron" ]; then
+    export ELECTRON_RUN_AS_NODE=1
+    RUNTIME_CMD="/Applications/Antigravity.app/Contents/MacOS/Electron"
+    echo "[1/4] 未检测到系统 Node>=18，已自动复用 Antigravity 内置 Electron 运行时！"
+  elif [ -x "/opt/Antigravity/antigravity" ]; then
+    export ELECTRON_RUN_AS_NODE=1
+    RUNTIME_CMD="/opt/Antigravity/antigravity"
+    echo "[1/4] 未检测到系统 Node>=18，已自动复用 Antigravity 内置运行时！"
+  else
+    install_node_prompt
+    echo "[1/4] Node.js 检测通过: $(node -v)"
+  fi
 fi
-echo "[1/4] Node.js 检测通过: $(node -v)"
 
 PLUGINS_ROOT="${HOME}/.gemini/config/plugins"
 TARGET_DIR="${PLUGINS_ROOT}/Antigravity-CN"
@@ -52,18 +66,20 @@ else
   rm -rf "$TMP_TAR" "$TMP_DIR"
 fi
 
-echo "[3/4] 正在安装插件依赖..."
 cd "$TARGET_DIR"
-if ! npm install --no-audit --no-fund; then
-  echo "[提示] 默认源较慢，切换 npmmirror 国内镜像重试..."
-  npm install --no-audit --no-fund --registry=https://registry.npmmirror.com
-fi
-if [ ! -f "app/dist/panel.html" ]; then
+if [ -f "app/dist/panel.html" ] && [ -f "server/dist/server.mjs" ]; then
+  echo "[3/4] 检测到预打包零依赖运行包，跳过 npm install！"
+else
+  echo "[3/4] 正在安装插件依赖..."
+  if ! npm install --no-audit --no-fund; then
+    echo "[提示] 默认源较慢，切换 npmmirror 国内镜像重试..."
+    npm install --no-audit --no-fund --registry=https://registry.npmmirror.com
+  fi
   npm run build
 fi
 
-echo "[4/4] 正在执行汉化注入..."
-node core/inject.mjs
+echo "[4/4] 正在执行零依赖汉化注入..."
+"$RUNTIME_CMD" core/inject.mjs
 
 echo ""
 echo "========================================================"

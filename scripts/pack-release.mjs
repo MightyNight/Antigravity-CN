@@ -1,6 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import crypto from 'crypto';
 import { execFileSync } from 'child_process';
 import { fileURLToPath } from 'url';
 
@@ -22,6 +23,7 @@ const includeItems = [
   'package.json',
   'package-lock.json',
   'LICENSE',
+  'THIRD_PARTY_NOTICES.md',
   'README.md',
   'README.en.md',
   'CHANGELOG.md',
@@ -63,6 +65,11 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
   const sizeKB = (fs.statSync(outZip).size / 1024).toFixed(1);
   console.log(`Release archive created -> ${outZip} (${sizeKB} KB)`);
+
+  const zipSha = crypto.createHash('sha256').update(fs.readFileSync(outZip)).digest('hex');
+  const shaPath = path.join(distDir, 'SHA256SUMS.txt');
+  fs.writeFileSync(shaPath, `${zipSha}  ${zipName}\n`, 'utf8');
+  console.log(`SHA256SUMS.txt created -> ${shaPath} (${zipSha})`);
 } finally {
   fs.rmSync(stageDir, { recursive: true, force: true });
 }

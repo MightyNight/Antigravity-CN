@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { execFileSync, spawn } from 'child_process';
-import * as asar from '@electron/asar';
+import * as asar from '../core/asar-lite.mjs';
 import { resolvePaths, readAppVersion } from '../core/paths.mjs';
 import { INJECTION_START } from '../core/inject.mjs';
 

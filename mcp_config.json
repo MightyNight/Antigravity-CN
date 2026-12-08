@@ -2,7 +2,7 @@
   "mcpServers": {
     "i18n": {
       "command": "node",
-      "args": ["${PLUGIN_ROOT}/server/index.mjs"]
+      "args": ["${PLUGIN_ROOT}/server/dist/server.mjs"]
     }
   }
 }

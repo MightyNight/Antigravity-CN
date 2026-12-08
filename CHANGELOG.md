@@ -1,5 +1,22 @@
 # 更新日志 (Changelog)
 
+## v3.0.0 (2026-12-08)
+
+### 🚀 P1 代际跃升 — 零依赖 ASAR 引擎、5,199 语义分片词库、影子菜单与 macOS 双轨
+- **零外部依赖与秒级增量注入（P1-4）**：
+  - 自研零 npm 依赖 `core/asar-lite.mjs`（支持 Pickle Header 解析、block 级 SHA-256 `integrity` 计算、流式局部追加补丁 `patchAsarFiles` 与完整性校验），彻底取代重型整包解包，注入耗时降至毫秒级且 100% 保持未修改官方文件逐字节不动；
+  - 新增预打包单文件 MCP Server（`server/dist/server.mjs`），`一键安装.bat` / `install.ps1` / `install.sh` 支持自动复用宿主 `Antigravity` 运行时（`ELECTRON_RUN_AS_NODE=1`）并跳过 `npm install`，实现真正离线双击即用；
+  - 新增 `hooks/post-update-heal.mjs` 与 `dist/updater.js` 一次性更新自愈桥，官方点击更新退出瞬间自动无感重注。
+- **5,199 条语义分片词库 + 类型化模板 + React 拆节点重组（P1-1）**：
+  - 按语义拆分建设 `core/dict/`（6 个 JSON 分片 + `core/dict-loader.mjs` + `THIRD_PARTY_NOTICES.md` MIT 声明），精选扩容至 **5,199 条**（经 5 层专有名词/路径词/歧义词/幂等性清洗）；
+  - 新增 **类型化安全模板编译器 + 首字符 O(1) 路由** 与 **React 拆分多文本节点整体重组**（支持 `WeakMap` 逐节点完整还原）。
+- **全表面覆盖：影子菜单代理、Swarm 子框架与 Shadow DOM（P1-3）**：
+  - `core/inject.mjs` 升级主进程 `HOST_BRIDGE`，以受控白名单影子菜单代理覆盖 Electron 原生右键菜单、顶部菜单与托盘（绝不篡改原英文 label 或用户自定义命名）；
+  - 挂接 `web-contents-created` / `did-frame-finish-load` 自动覆盖 `plugin://` Swarm 子框架，并包装 `Element.prototype.attachShadow` 穿透 `open` Shadow DOM。
+- **macOS 双轨破局（P1-2）**：
+  - 新增 `core/macos-dual-track.mjs`，提供 `--launch-signed`（匿名管道 `--remote-debugging-pipe` 零改包启动，100% 保留 Apple 公证与 ShipIt 更新）与 `--clone-app`（克隆独立副本至 `~/Applications/Antigravity 中文.app` 并以 `plutil` 同步更新 `ElectronAsarIntegrity`）。
+- **对抗性审查升级至 51/51**：新增 `asar-lite` 块级 SHA-256 校验、5,000+ 分片规模校验、类型化模板、React 拆节点重组还原、Shadow DOM 穿透、影子菜单/Swarm 子帧、更新器自愈桥与双轨脚本语法校验；发布工作流同步产出 `SHA256SUMS.txt`。
+
 ## v2.3.0 (2026-12-08)
 
 ### 🛡️ P0 底座安全加固、防误翻升级与在线自动更新

@@ -1,13 +1,11 @@
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { pathToFileURL } from 'url';
-import * as asar from '@electron/asar';
+import * as asar from './asar-lite.mjs';
 import { resolvePaths } from './paths.mjs';
 import {
   INJECTION_START,
   INJECTION_END,
-  resolveUnpackGlob,
   computeFileSha256,
   readAsarPackageVersion,
   NATIVE_PATCH_TABLES,
@@ -59,23 +57,6 @@ export function canRestoreFromBackup(paths) {
   return { ok: true, size: stat.size, version: backupVer || currentVer };
 }
 
-function revertNativeFile(filePath, replacements) {
-  if (!fs.existsSync(filePath) || !replacements) return false;
-  let content = fs.readFileSync(filePath, 'utf8');
-  let modified = false;
-  for (const [search, replace] of Object.entries(replacements)) {
-    if (replace && content.includes(replace)) {
-      content = content.split(replace).join(search);
-      modified = true;
-    }
-  }
-  if (modified) {
-    fs.writeFileSync(filePath, content, 'utf8');
-    console.log(`      ✓ 已逆向还原原生文件: ${path.basename(filePath)}`);
-  }
-  return modified;
-}
-
 export async function restoreEnglish(dataDirArg) {
   const paths = resolvePaths(dataDirArg);
 
@@ -120,7 +101,7 @@ export async function restoreEnglish(dataDirArg) {
         console.log('      ✓ 已原子覆盖恢复为官方原版 app.asar！');
         restored = true;
       } else {
-        console.warn(`[1/2] 跳过备份还原 (${check.reason})，改用逆向全量剔除还原...`);
+        console.warn(`[1/2] 跳过备份还原 (${check.reason})，改用流式逆向剔除还原...`);
       }
     } catch (err) {
       console.warn(`读取或恢复备份 ${paths.backupFile} 失败:`, err.message);
@@ -128,67 +109,78 @@ export async function restoreEnglish(dataDirArg) {
   }
 
   if (!restored) {
-    console.log('[1/2] 正在逆向解包并全面剔除汉化注入代码...');
-    const unpackDir = path.join(os.tmpdir(), `antigravity-i18n-restore-${process.pid}-${Date.now()}`);
+    console.log('[1/2] 未发现可用官方备份，正在流式逆向剔除全部汉化注入代码...');
     const tmpAsar = `${paths.asarFile}.restore.tmp.${process.pid}`;
     try {
       asar.uncacheAll();
-      asar.extractAll(paths.asarFile, unpackDir);
+      const updates = {};
+      const readAsarText = (rel) => {
+        try { return asar.extractFile(paths.asarFile, rel).toString('utf8'); } catch { return null; }
+      };
 
-      const distDir = path.join(unpackDir, 'dist');
-      const preloadPath = path.join(distDir, 'preload.js');
-      if (fs.existsSync(preloadPath)) {
-        let content = fs.readFileSync(preloadPath, 'utf8');
-        if (content.includes(INJECTION_START)) {
-          const reg = new RegExp(INJECTION_START + '[\\s\\S]*?' + INJECTION_END, 'g');
-          content = content.replace(reg, '').trimEnd() + '\n';
-          fs.writeFileSync(preloadPath, content, 'utf8');
-          console.log('      ✓ 已剔除 preload.js 运行注入代码');
-        }
+      const preload = readAsarText('dist/preload.js');
+      if (preload && preload.includes(INJECTION_START)) {
+        const reg = new RegExp(INJECTION_START + '[\\s\\S]*?' + INJECTION_END, 'g');
+        updates['dist/preload.js'] = preload.replace(reg, '').trimEnd() + '\n';
+        console.log('      ✓ 已剔除 preload.js 运行注入代码');
       }
 
-      const menuPath = path.join(distDir, 'menu.js');
-      if (fs.existsSync(menuPath)) {
-        let menuContent = fs.readFileSync(menuPath, 'utf8');
+      let menuContent = readAsarText('dist/menu.js');
+      if (menuContent !== null) {
         if (menuContent.includes('_menuI18n')) {
           if (menuContent.includes('// --- Antigravity Menu I18n ---')) {
             menuContent = menuContent.replace(/\/\/ --- Antigravity Menu I18n ---[\s\S]*?\/\/ --- End Menu I18n ---/g, '').trimEnd() + '\n';
           } else {
             const helperIdx = menuContent.indexOf('\nconst _menuI18n = {');
-            if (helperIdx !== -1) {
-              menuContent = menuContent.slice(0, helperIdx).trimEnd() + '\n';
-            }
+            if (helperIdx !== -1) menuContent = menuContent.slice(0, helperIdx).trimEnd() + '\n';
           }
           menuContent = menuContent.replace(/applyMenuTranslations\(menu\);\s*/g, '');
           menuContent = menuContent.replace(
             /item\.label === submenuLabel \|\| \(submenuLabel === "File" && item\.label === "文件"\) \|\| \(submenuLabel === "Help" && item\.label === "帮助"\)/g,
             'item.label === submenuLabel'
           );
-          fs.writeFileSync(menuPath, menuContent, 'utf8');
           console.log('      ✓ 已剔除 menu.js 菜单汉化注入');
         }
+        for (const [s, r] of Object.entries(NATIVE_PATCH_TABLES['menu.js'] || {})) {
+          if (r && menuContent.includes(r)) menuContent = menuContent.split(r).join(s);
+        }
+        updates['dist/menu.js'] = menuContent;
       }
 
-      const ipcPath = path.join(distDir, 'ipcHandlers.js');
-      if (fs.existsSync(ipcPath)) {
-        let ipcContent = fs.readFileSync(ipcPath, 'utf8');
+      let ipcContent = readAsarText('dist/ipcHandlers.js');
+      if (ipcContent !== null) {
         if (ipcContent.includes('// --- Antigravity I18n IPC ---')) {
           ipcContent = ipcContent.replace(/\/\/ --- Antigravity I18n IPC ---[\s\S]*?\/\/ --- End I18n IPC ---/g, '').trimEnd() + '\n';
-          fs.writeFileSync(ipcPath, ipcContent, 'utf8');
-          console.log('      ✓ 已剔除 ipcHandlers.js 跨进程桥接注入');
         }
+        if (ipcContent.includes('// --- Antigravity I18n Host Bridge ---')) {
+          ipcContent = ipcContent.replace(/\/\/ --- Antigravity I18n Host Bridge ---[\s\S]*?\/\/ --- End I18n Host Bridge ---/g, '').trimEnd() + '\n';
+          console.log('      ✓ 已剔除 ipcHandlers.js 主进程影子菜单与子帧桥接');
+        }
+        for (const [s, r] of Object.entries(NATIVE_PATCH_TABLES['ipcHandlers.js'] || {})) {
+          if (r && ipcContent.includes(r)) ipcContent = ipcContent.split(r).join(s);
+        }
+        updates['dist/ipcHandlers.js'] = ipcContent;
       }
 
-      for (const [relFile, table] of Object.entries(NATIVE_PATCH_TABLES)) {
-        revertNativeFile(path.join(distDir, relFile), table);
+      for (const rel of ['ideInstall/wizardHtml.js', 'updater.js', 'tray.js', 'main.js']) {
+        let txt = readAsarText(`dist/${rel}`);
+        if (txt === null) continue;
+        let mod = false;
+        if (rel === 'updater.js' && txt.includes('// --- Antigravity Updater Bridge ---')) {
+          txt = txt.replace(/\/\/ --- Antigravity Updater Bridge ---[\s\S]*?\/\/ --- End Updater Bridge ---\r?\n?/g, '');
+          mod = true;
+          console.log('      ✓ 已剔除 updater.js 一次性更新自愈桥');
+        }
+        for (const [s, r] of Object.entries(NATIVE_PATCH_TABLES[rel] || {})) {
+          if (r && txt.includes(r)) {
+            txt = txt.split(r).join(s);
+            mod = true;
+          }
+        }
+        if (mod) updates[`dist/${rel}`] = txt;
       }
 
-      const unpackGlob = resolveUnpackGlob(paths.unpackedDir);
-      await asar.createPackageWithOptions(
-        unpackDir,
-        tmpAsar,
-        unpackGlob ? { unpack: unpackGlob } : {}
-      );
+      asar.patchAsarFiles(paths.asarFile, updates, tmpAsar);
       asar.uncacheAll();
       try {
         fs.renameSync(tmpAsar, paths.asarFile);
@@ -205,9 +197,6 @@ export async function restoreEnglish(dataDirArg) {
       asar.uncacheAll();
       if (fs.existsSync(tmpAsar)) {
         try { fs.rmSync(tmpAsar, { force: true }); } catch {}
-      }
-      if (fs.existsSync(unpackDir)) {
-        fs.rmSync(unpackDir, { recursive: true, force: true });
       }
     }
   }

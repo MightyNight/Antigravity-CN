@@ -3,10 +3,11 @@ import os from 'os';
 import path from 'path';
 import vm from 'vm';
 import { pathToFileURL } from 'url';
-import * as asar from '@electron/asar';
+import * as asar from './asar-lite.mjs';
 import { resolvePaths } from './paths.mjs';
 import { buildInjectionCode } from './inject.mjs';
 import { isNonTranslatableProperNoun } from './proper-nouns.mjs';
+import { loadCoreDictionary } from './dict-loader.mjs';
 
 function parseSkillDescription(markdownText) {
   const fmMatch = markdownText.match(/^---\r?\n([\s\S]*?)\r?\n---/);

@@ -2,7 +2,7 @@ const AI_MODEL_NAME_RE =
   /^(?:Gemini|Claude|GPT|Llama|Mistral|DeepSeek|Qwen|Grok)(?:[-\s]+(?:\d+(?:\.\d+)*|Pro|Flash|Ultra|Lite|Mini|Nano|Opus|Sonnet|Haiku|Neon|Carbon|Hydrogen|Argon|Helium|Oxygen|Xenon|Krypton|Omni|Live|Thinking|Preview|Exp|High|Medium|Low|Fast|Max|API|CLI|SDK|Web))+$/i;
 
 const BRAND_OR_PRODUCT_RE =
-  /^(?:Google\s+AI\s+(?:Pro|Ultra|Plus|Studio)|AI\s+(?:Pro|Ultra)|Google\s+(?:Drive|Docs|Sheets|Slides|Calendar|Gmail|Chrome|Cloud|Antigravity(?:\s+SDK)?)|Antigravity(?:-CN)?|Orchestrator|Turbo|Mendel|Default\s*\(Mendel\)|Firebase|Figma|Canva|Cloudflare|Netlify|Databricks|Auth0|Looker|ClickUp|Harvey|Bigin|Arize\s+AX|GitHub|Chromium|Electron|Node\.js|Gemini\s+API|Google\s+Antigravity\s+SDK)$/i;
+  /^(?:Google\s+AI\s+(?:Pro|Ultra|Plus|Studio)|AI\s+(?:Pro|Ultra)|Google\s+(?:Drive|Docs|Sheets|Slides|Calendar|Gmail|Chrome|Cloud|Antigravity(?:\s+SDK)?)|Antigravity(?:-CN)?|Orchestrator|Turbo|Mendel|Default\s*\(Mendel\)|Firebase|Figma|Canva|Cloudflare|Netlify|Databricks|Auth0|Looker|ClickUp|Harvey|Bigin|Arize\s+AX|GitHub|Chromium|Electron|Node\.js|Gemini\s+API|Google\s+Antigravity\s+SDK|Gruvbox\s+Material|One\s+Dark\s+Pro|Solarized\s+(?:Dark|Light)|Tokyo\s+Night|Dracula|Nord|Monokai)$/i;
 
 const KEYCAP_RE =
   /^(?:Ctrl|Alt|Shift|Cmd|Meta|Enter|Esc|Tab|Space|Backspace|Delete|Up|Down|Left|Right)$/;

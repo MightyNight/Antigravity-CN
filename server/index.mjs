@@ -21,7 +21,9 @@ import {
 } from './i18n-core.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const rootDir = path.resolve(__dirname, '..');
+const rootDir = fs.existsSync(path.join(__dirname, '..', 'plugin.json'))
+  ? path.resolve(__dirname, '..')
+  : path.resolve(__dirname, '..', '..');
 
 function parseDataDirArg() {
   const arg = process.argv.find((a) => a.startsWith('--data_dir='));
@@ -34,7 +36,7 @@ const panelHtmlPath = path.join(rootDir, 'app', 'dist', 'panel.html');
 
 const server = new McpServer({
   name: 'Antigravity-CN',
-  version: '2.3.0',
+  version: '3.0.0',
 });
 
 registerAppResource(

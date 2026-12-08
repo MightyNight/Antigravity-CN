@@ -17,7 +17,9 @@ Google Antigravity's English-only Settings (permission presets, Orchestrator mod
 
 Unlike one-off regex patchers, **Antigravity-CN** packages those lessons into a complete native **Antigravity Plugin**:
 - **Zero Account Risk & Offline-First**: Never reads OAuth credentials, switches accounts, or proxies traffic. The optional quota widget reads local cache by default and only refreshes upstream on manual click.
-- Strictly isolates chat messages, code blocks, editors, and terminals, backed by a **43-test adversarial review suite** and **SHA-256 lossless restoration**;
+- **Zero External Dependencies & 5,100+ Sharded Entries**: Powered by a zero-dependency `core/asar-lite.mjs` append-only patcher and pre-bundled single-file MCP server, automatically reusing the host `Antigravity` runtime (`ELECTRON_RUN_AS_NODE=1`).
+- **Full-Surface Localization & macOS Dual-Track**: Main-process shadow menu proxy for native context menus, Swarm `plugin://` subframe & Shadow DOM penetration, plus macOS `--launch-signed` (zero-patch notarized) / `--clone-app` dual-track launcher.
+- Strictly isolates chat messages, code blocks, editors, and terminals, backed by a **51-test adversarial review suite** and **SHA-256 block integrity verification**;
 - Combines an **MCP App sidebar panel + `SessionStart` hook** to detect official updates and re-apply patches automatically, alongside a **0-Token dual-row quota progress bar** (Gemini / Claude) above Settings;
 - Pairs a live frontend bundle scanner (`/main.js`) with the bundled `antigravity-cn` Skill so localization evolves smoothly with every Antigravity release (verified on **Antigravity v2.38.0**).
 
@@ -73,11 +75,11 @@ curl -fsSL https://raw.githubusercontent.com/MightyNight/Antigravity-CN/main/ins
 
 ### Method 2: Portable Release Package (No CLI Needed)
 
-1. Download `Antigravity-CN-v2.3.0.zip` from [**Latest Releases**](https://github.com/MightyNight/Antigravity-CN/releases/latest);
+1. Download `Antigravity-CN-v3.0.0.zip` from [**Latest Releases**](https://github.com/MightyNight/Antigravity-CN/releases/latest);
 2. Extract the archive and double-click **`一键安装.bat`** (auto-installs Node.js if missing, installs dependencies, and applies the initial patch);
 3. **Fully quit and restart Antigravity** (on Windows, right-click the system tray icon to quit first).
 
-> 🍎 **macOS Note**: Because `app.asar` is patched on disk, if ASAR integrity validation is enabled, running ad-hoc `codesign --force --deep --sign -` will break Apple notarization and prevent official ShipIt auto-updates. `inject.mjs` performs a read-only Fuse check and warns before patching.
+> 🍎 **macOS Dual-Track (Recommended)**: Use `node core/macos-dual-track.mjs --launch-signed` (zero-patch anonymous CDP pipe preserving Apple notarization & ShipIt auto-updates) or `--clone-app` (clones an isolated `~/Applications/Antigravity 中文.app` with `plutil` `ElectronAsarIntegrity` update). `inject.mjs` also performs a read-only Fuse check before modifying `app.asar`.
 
 ### Method 3: Manual Git Clone
 
@@ -115,7 +117,7 @@ npm run inject
 ```bash
 npm run inject   # Unpack and inject localization into app.asar
 npm run scan     # Scan native files, SKILL.md, plugin.json, and live /main.js
-npm run review   # Run all 43 adversarial tests (including SHA-256 round-trip)
+npm run review   # Run all 51 adversarial tests (including SHA-256 round-trip)
 npm run restore  # Restore official unpatched English app.asar
 ```
 

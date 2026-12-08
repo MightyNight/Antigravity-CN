@@ -35,3 +35,21 @@ fs.mkdirSync(outDir, { recursive: true });
 const outPath = path.join(outDir, 'panel.html');
 fs.writeFileSync(outPath, singleFileHtml, 'utf8');
 console.log(`Bundled single-file MCP App HTML -> ${outPath} (${(singleFileHtml.length / 1024).toFixed(1)} KB)`);
+
+const serverOutDir = path.join(rootDir, 'server', 'dist');
+fs.mkdirSync(serverOutDir, { recursive: true });
+const serverOutPath = path.join(serverOutDir, 'server.mjs');
+await build({
+  entryPoints: [path.join(rootDir, 'server', 'index.mjs')],
+  bundle: true,
+  minify: false,
+  format: 'esm',
+  platform: 'node',
+  target: 'node18',
+  outfile: serverOutPath,
+  banner: {
+    js: 'import { createRequire as __agyCreateRequire } from "module"; const require = __agyCreateRequire(import.meta.url);',
+  },
+});
+const serverSizeKB = (fs.statSync(serverOutPath).size / 1024).toFixed(1);
+console.log(`Bundled single-file MCP Server -> ${serverOutPath} (${serverSizeKB} KB)`);

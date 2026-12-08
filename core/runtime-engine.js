@@ -139,7 +139,7 @@
     let missedFlushTimer = null;
 
     const AI_MODEL_NAME_RE = /^(?:Gemini|Claude|GPT|Llama|Mistral|DeepSeek|Qwen|Grok)(?:[-\s]+(?:\d+(?:\.\d+)*|Pro|Flash|Ultra|Lite|Mini|Nano|Opus|Sonnet|Haiku|Neon|Carbon|Hydrogen|Argon|Helium|Oxygen|Xenon|Krypton|Omni|Live|Thinking|Preview|Exp|High|Medium|Low|Fast|Max|API|CLI|SDK|Web))+$/i;
-    const BRAND_OR_PRODUCT_RE = /^(?:Google\s+AI\s+(?:Pro|Ultra|Plus|Studio)|AI\s+(?:Pro|Ultra)|Google\s+(?:Drive|Docs|Sheets|Slides|Calendar|Gmail|Chrome|Cloud|Antigravity(?:\s+SDK)?)|Antigravity(?:-CN)?|Orchestrator|Turbo|Mendel|Default\s*\(Mendel\)|Firebase|Figma|Canva|Cloudflare|Netlify|Databricks|Auth0|Looker|ClickUp|Harvey|Bigin|Arize\s+AX|GitHub|Chromium|Electron|Node\.js|Gemini\s+API|Google\s+Antigravity\s+SDK)$/i;
+    const BRAND_OR_PRODUCT_RE = /^(?:Google\s+AI\s+(?:Pro|Ultra|Plus|Studio)|AI\s+(?:Pro|Ultra)|Google\s+(?:Drive|Docs|Sheets|Slides|Calendar|Gmail|Chrome|Cloud|Antigravity(?:\s+SDK)?)|Antigravity(?:-CN)?|Orchestrator|Turbo|Mendel|Default\s*\(Mendel\)|Firebase|Figma|Canva|Cloudflare|Netlify|Databricks|Auth0|Looker|ClickUp|Harvey|Bigin|Arize\s+AX|GitHub|Chromium|Electron|Node\.js|Gemini\s+API|Google\s+Antigravity\s+SDK|Gruvbox\s+Material|One\s+Dark\s+Pro|Solarized\s+(?:Dark|Light)|Tokyo\s+Night|Dracula|Nord|Monokai)$/i;
     const KEYCAP_RE = /^(?:Ctrl|Alt|Shift|Cmd|Meta|Enter|Esc|Tab|Space|Backspace|Delete|Up|Down|Left|Right)$/;
     const SNAKE_ID_RE = /^[A-Za-z0-9-]+_[A-Za-z0-9_.-]+$/;
     const PAREN_ID_RE = /\([A-Za-z0-9_-]+_[A-Za-z0-9_-]+\)$/;
@@ -401,6 +401,12 @@
             }
         }
 
+        // 5.5 类型化安全模板 + 首字符 O(1) 路由
+        const typedHit = matchTypedTemplates(normalized);
+        if (typedHit !== null) {
+            return replaceTrimmed(text, trimmed, typedHit);
+        }
+
         // 6. 受控动态模板长句处理
         const mapSurfaceWord = (w) => {
             const lw = String(w || '').trim().toLowerCase();
@@ -579,12 +585,170 @@
         }
     }
 
+    // 类型化安全模板定义与首字符 O(1) 路由编译
+    const TYPED_TEMPLATE_SPECS = [
+        ['{n} files changed', '{n} 个文件已更改'],
+        ['{n} file changed', '{n} 个文件已更改'],
+        ['{n} steps', '{n} 个步骤'],
+        ['{n} step', '{n} 个步骤'],
+        ['{n} items', '{n} 项'],
+        ['{n} item', '{n} 项'],
+        ['{n} selected', '已选择 {n} 项'],
+        ['{n} unread', '{n} 条未读'],
+        ['{n} running', '{n} 个正在运行'],
+        ['{n} active', '{n} 个活跃'],
+        ['{n} errors', '{n} 个错误'],
+        ['{n} warnings', '{n} 个警告'],
+        ['{n} matches', '{n} 个匹配项'],
+        ['{n} results', '{n} 条结果'],
+        ['Thought for {d}', '思考用时 {d}'],
+        ['Worked for {d}', '执行用时 {d}'],
+        ['Waiting ({d})', '等待中（{d}）'],
+        ['{n}% remaining', '剩余 {n}%'],
+        ['{n}% used', '已使用 {n}%'],
+        ['Show all {n} items', '显示全部 {n} 项'],
+        ['Delete {x}', '删除 {x}'],
+        ['Rename {x}', '重命名 {x}'],
+        ['Open {x}', '打开 {x}'],
+        ['Version {x}', '版本 {x}'],
+    ];
+
+    const typedBuckets = Object.create(null);
+    const wildcardTemplates = [];
+    (function compileTypedTemplates() {
+        const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const PH_RE = /\{(n|d|x)\}/g;
+        const PH_PATTERNS = {
+            n: '(\\d+(?:\\.\\d+)?)',
+            d: '(<1m|(?:\\d+\\s*(?:days?|hours?|minutes?|seconds?|hrs?|mins?|secs?|d|h|m|s)\\b[\\s,]*)+)',
+            x: '([^<>]{1,80})',
+        };
+        for (let i = 0; i < TYPED_TEMPLATE_SPECS.length; i++) {
+            const en = TYPED_TEMPLATE_SPECS[i][0];
+            const zh = TYPED_TEMPLATE_SPECS[i][1];
+            const order = [];
+            let reStr = '^';
+            let lastIdx = 0;
+            let m;
+            PH_RE.lastIndex = 0;
+            while ((m = PH_RE.exec(en)) !== null) {
+                reStr += escapeRe(en.slice(lastIdx, m.index)) + PH_PATTERNS[m[1]];
+                order.push(m[1]);
+                lastIdx = m.index + m[0].length;
+            }
+            reStr += escapeRe(en.slice(lastIdx)) + '$';
+            const compiled = {
+                re: new RegExp(reStr, 'i'),
+                zh: zh,
+                order: order,
+            };
+            const firstCh = en[0];
+            if (firstCh === '{') {
+                wildcardTemplates.push(compiled);
+            } else {
+                const bk = firstCh.toLowerCase();
+                if (!typedBuckets[bk]) typedBuckets[bk] = [];
+                typedBuckets[bk].push(compiled);
+            }
+        }
+    })();
+
+    function matchTypedTemplates(normalized) {
+        if (!normalized) return null;
+        const bk = normalized[0].toLowerCase();
+        const lists = typedBuckets[bk] ? [typedBuckets[bk], wildcardTemplates] : [wildcardTemplates];
+        for (let l = 0; l < lists.length; l++) {
+            const arr = lists[l];
+            for (let i = 0; i < arr.length; i++) {
+                const tpl = arr[i];
+                const m = normalized.match(tpl.re);
+                if (!m) continue;
+                let idx = 0;
+                return tpl.zh.replace(/\{(n|d|x)\}/g, () => {
+                    idx++;
+                    return String(m[idx] || '').trim();
+                });
+            }
+        }
+        return null;
+    }
+
+    const BLOCK_TAGS = new Set(['DIV', 'P', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER', 'NAV', 'ASIDE', 'MAIN', 'UL', 'OL', 'LI', 'TABLE', 'TBODY', 'TR', 'TD', 'TH', 'PRE', 'CODE', 'INPUT', 'TEXTAREA', 'SELECT', 'BUTTON']);
+
+    function tryTranslateSplitElement(elem) {
+        if (!elem || !elem.childNodes || elem.childNodes.length < 2 || elem.childNodes.length > 8) return false;
+        const textNodes = [];
+        let hasText = false;
+        function collect(n) {
+            if (!n) return true;
+            if (n.nodeType === 3) {
+                if (n.nodeValue) {
+                    if (n.nodeValue.trim()) hasText = true;
+                    textNodes.push(n);
+                }
+                return true;
+            }
+            if (n.nodeType === 1) {
+                if (n !== elem && (BLOCK_TAGS.has(n.tagName) || shouldSkipElement(n))) return false;
+                const ch = n.childNodes;
+                if (ch) {
+                    for (let i = 0; i < ch.length; i++) {
+                        if (!collect(ch[i])) return false;
+                    }
+                }
+                return true;
+            }
+            return false;
+        }
+        if (!collect(elem) || !hasText || textNodes.length < 2) return false;
+        let rawJoined = '';
+        for (let i = 0; i < textNodes.length; i++) rawJoined += textNodes[i].nodeValue;
+        const joined = rawJoined.replace(whitespaceRe, ' ').trim();
+        if (!joined || !hasLatinRe.test(joined) || isNonTranslatableProperNoun(joined)) return false;
+
+        const trans = translateText(joined);
+        if (trans === joined) return false;
+
+        isTranslating = true;
+        try {
+            let assigned = false;
+            for (let i = 0; i < textNodes.length; i++) {
+                const tn = textNodes[i];
+                const orig = tn.nodeValue;
+                if (!assigned && orig.trim()) {
+                    trackTranslatedTextNode(tn, orig, trans);
+                    tn.nodeValue = trans;
+                    translatedNodeValues.set(tn, trans);
+                    assigned = true;
+                } else if (orig !== '') {
+                    trackTranslatedTextNode(tn, orig, '');
+                    tn.nodeValue = '';
+                    translatedNodeValues.set(tn, '');
+                }
+            }
+        } finally {
+            isTranslating = false;
+        }
+        return true;
+    }
+
     function translateNode(node) {
         if (!node || !isTranslationEnabled()) return;
 
         // 文本节点
         if (node.nodeType === 3) {
             translateTextNode(node);
+            return;
+        }
+
+        // ShadowRoot / DocumentFragment (nodeType === 11)
+        if (node.nodeType === 11) {
+            const children = node.childNodes;
+            if (children) {
+                for (let i = 0; i < children.length; i++) {
+                    translateNode(children[i]);
+                }
+            }
             return;
         }
 
@@ -602,6 +766,8 @@
             if (shouldSkipElement(node)) return;
 
             translateElementAttributes(node);
+
+            if (tryTranslateSplitElement(node)) return;
 
             const children = node.childNodes;
             if (children) {
@@ -1412,20 +1578,42 @@
         }, 1200);
     }
 
-    // 极速初始化：在文档最早可观测阶段立即挂载，支持零重启中英热切
+    // 极速初始化：在文档最早可观测阶段立即挂载，支持零重启中英热切与 Shadow DOM 穿透
     let lastTranslationEnabled = isTranslationEnabled();
+    const OBSERVER_OPTS = {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ['title', 'placeholder', 'aria-label'],
+    };
+
+    function hookShadowDom() {
+        try {
+            if (typeof Element !== 'function' || !Element.prototype || !Element.prototype.attachShadow) return;
+            if (Element.prototype.__agyCnShadowHooked) return;
+            const origAttach = Element.prototype.attachShadow;
+            Element.prototype.attachShadow = function(initOpts) {
+                const shadowRoot = origAttach.call(this, initOpts);
+                try {
+                    if (shadowRoot && initOpts && initOpts.mode === 'open') {
+                        observer.observe(shadowRoot, OBSERVER_OPTS);
+                        if (isTranslationEnabled()) translateNode(shadowRoot);
+                    }
+                } catch {}
+                return shadowRoot;
+            };
+            Element.prototype.__agyCnShadowHooked = true;
+        } catch {}
+    }
+
     function init() {
         const root = document.documentElement || document.body || document;
         if (root) {
-            observer.observe(root, {
-                childList: true,
-                subtree: true,
-                characterData: true,
-                attributes: true,
-                attributeFilter: ['title', 'placeholder', 'aria-label'],
-            });
+            observer.observe(root, OBSERVER_OPTS);
             if (lastTranslationEnabled) translateNode(root);
         }
+        hookShadowDom();
         try { initQuotaWidget(); } catch {}
         if (typeof setInterval === 'function') {
             setInterval(() => {
