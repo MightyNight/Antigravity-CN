@@ -13,6 +13,7 @@ interface StatusData {
   needsReinject: boolean;
   autoCheckAndApply: boolean;
   showQuotaWidget?: boolean;
+  showTokenWidget?: boolean;
   enableTranslation?: boolean;
   collectMissedUi?: boolean;
   pluginUpdateMode?: 'notify' | 'silent' | 'off';
@@ -43,7 +44,7 @@ interface StatusData {
   scriptsExist: boolean;
 }
 
-const app = new App({ name: 'Antigravity-CN', version: '3.0.1' }, {});
+const app = new App({ name: 'Antigravity-CN', version: '3.1.0' }, {});
 
 let currentStatus: StatusData | null = null;
 let isBusy = false;
@@ -107,6 +108,10 @@ function renderStatus(status: StatusData) {
 
   ($('auto-toggle') as HTMLInputElement).checked = Boolean(status.autoCheckAndApply);
   ($('quota-toggle') as HTMLInputElement).checked = Boolean(status.showQuotaWidget);
+  const tokenToggleEl = $('token-toggle') as HTMLInputElement | null;
+  if (tokenToggleEl) {
+    tokenToggleEl.checked = status.showTokenWidget !== false;
+  }
   ($('enable-i18n-toggle') as HTMLInputElement).checked = status.enableTranslation !== false;
   ($('collect-missed-toggle') as HTMLInputElement).checked = status.collectMissedUi !== false;
   const pluginUpdEl = $('plugin-update-toggle') as HTMLInputElement | null;
@@ -224,6 +229,11 @@ function bindEvents() {
   $('quota-toggle').addEventListener('change', async (e) => {
     const checked = (e.target as HTMLInputElement).checked;
     await callServer('set_config', { showQuotaWidget: checked }, '正在应用额度条设置...');
+  });
+
+  $('token-toggle')?.addEventListener('change', async (e) => {
+    const checked = (e.target as HTMLInputElement).checked;
+    await callServer('set_config', { showTokenWidget: checked }, '正在应用 Token 消耗条设置...');
   });
 
   $('enable-i18n-toggle').addEventListener('change', async (e) => {

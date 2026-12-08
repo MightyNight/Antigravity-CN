@@ -63,6 +63,7 @@
     const ENABLE_TRANSLATION_DEFAULT = /*__ENABLE_TRANSLATION__*/true;
     const COLLECT_MISSED_UI_DEFAULT = /*__COLLECT_MISSED_UI__*/true;
     const SHOW_QUOTA_WIDGET_DEFAULT = /*__SHOW_QUOTA_WIDGET__*/false;
+    const SHOW_TOKEN_WIDGET_DEFAULT = /*__SHOW_TOKEN_WIDGET__*/true;
 
     let cachedCfg = null;
     let cachedCfgAt = 0;
@@ -1589,6 +1590,260 @@
         }, 1200);
     }
 
+    // ========================================================
+    // 对话框顶部实时 Token 消耗栏 (Antigravity-CN Token Bar)
+    // ========================================================
+    function isTokenWidgetEnabled() {
+        const cfg = readPluginConfig();
+        return typeof cfg.showTokenWidget === 'boolean' ? cfg.showTokenWidget : SHOW_TOKEN_WIDGET_DEFAULT;
+    }
+
+    function formatTokenCount(n) {
+        const v = Number(n);
+        if (!Number.isFinite(v) || v <= 0) return '0';
+        if (v < 1000) return String(Math.round(v));
+        if (v < 1000000) {
+            const k = (v / 1000).toFixed(v >= 100000 ? 0 : 1);
+            return (k.endsWith('.0') ? k.slice(0, -2) : k) + 'K';
+        }
+        const m = (v / 1000000).toFixed(v >= 100000000 ? 1 : 2);
+        return m.replace(/\.?0+$/, '') + 'M';
+    }
+
+    function aggregateGeneratorMetadata(prevState, items) {
+        const base = prevState || {};
+        const state = {
+            offset: Number(base.offset || 0),
+            inputTokens: Number(base.inputTokens || 0),
+            cacheReadTokens: Number(base.cacheReadTokens || 0),
+            outputTokens: Number(base.outputTokens || 0),
+            thinkingTokens: Number(base.thinkingTokens || 0),
+            responseTokens: Number(base.responseTokens || 0),
+            totalTokens: 0,
+            lastContextTokens: Number(base.lastContextTokens || 0),
+            calls: Number(base.calls || 0),
+        };
+        if (Array.isArray(items) && items.length > 0) {
+            state.offset += items.length;
+            for (let i = 0; i < items.length; i++) {
+                const item = items[i];
+                const u = item && item.chatModel && item.chatModel.usage;
+                if (!u || typeof u !== 'object') continue;
+                const inTok = Number(u.inputTokens || 0);
+                const cacheTok = Number(u.cacheReadTokens || 0);
+                const outTok = Number(u.outputTokens || 0);
+                const thinkTok = Number(u.thinkingOutputTokens || 0);
+                const respTok = Number(u.responseOutputTokens || 0);
+                if (Number.isFinite(inTok) && inTok > 0) state.inputTokens += inTok;
+                if (Number.isFinite(cacheTok) && cacheTok > 0) state.cacheReadTokens += cacheTok;
+                if (Number.isFinite(outTok) && outTok > 0) state.outputTokens += outTok;
+                if (Number.isFinite(thinkTok) && thinkTok > 0) state.thinkingTokens += thinkTok;
+                if (Number.isFinite(respTok) && respTok > 0) state.responseTokens += respTok;
+                const ctx = (Number.isFinite(inTok) ? inTok : 0) + (Number.isFinite(cacheTok) ? cacheTok : 0);
+                if (ctx > 0) state.lastContextTokens = ctx;
+                state.calls += 1;
+            }
+        }
+        state.totalTokens = state.inputTokens + state.cacheReadTokens + state.outputTokens;
+        return state;
+    }
+
+    function initTokenWidget() {
+        if (typeof window === 'undefined' || typeof fetch !== 'function' || !document.querySelectorAll) return;
+
+        const tokenCache = new Map();
+        const inFlight = new Set();
+        const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const URL_UUID_RE = /\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
+
+        function resolveCascadeIdForBox(box) {
+            try {
+                if (box && box.closest) {
+                    const view = box.closest('[data-testid="conversation-view"], [data-quotable-pane-cascade-id], [data-cascade-id]');
+                    if (view && typeof view.getAttribute === 'function') {
+                        const qid = view.getAttribute('data-quotable-pane-cascade-id');
+                        if (qid && UUID_RE.test(qid)) return qid;
+                        const cid = view.getAttribute('data-cascade-id');
+                        if (cid && UUID_RE.test(cid)) return cid;
+                    }
+                }
+                if (typeof window !== 'undefined' && window.location) {
+                    const locStr = String(window.location.pathname || '') + ' ' + String(window.location.hash || '');
+                    const m = locStr.match(URL_UUID_RE);
+                    if (m && m[1]) return m[1];
+                }
+            } catch {}
+            return '';
+        }
+
+        function removeAllTokenBars() {
+            const bars = document.querySelectorAll('[data-agy-cn-token-bar="true"]');
+            for (let i = 0; i < bars.length; i++) {
+                const b = bars[i];
+                if (b && b.parentElement) b.parentElement.removeChild(b);
+            }
+        }
+
+        function ensureTokenBar(box) {
+            if (!box || !box.children) return null;
+            for (let i = 0; i < box.children.length; i++) {
+                const ch = box.children[i];
+                if (ch && typeof ch.getAttribute === 'function' && ch.getAttribute('data-agy-cn-token-bar') === 'true') {
+                    return ch;
+                }
+            }
+            const bar = document.createElement('div');
+            bar.setAttribute('data-agy-cn-widget', 'true');
+            bar.setAttribute('data-agy-cn-token-bar', 'true');
+            bar.style.cssText = 'order:-1; display:flex; align-items:center; justify-content:space-between; gap:8px; margin:0 2px 6px; padding:4px 10px; border-radius:8px; border:1px solid rgba(148,163,184,0.22); background:rgba(148,163,184,0.07); font-size:11px; line-height:1.35; user-select:none; font-variant-numeric:tabular-nums; flex-wrap:wrap;';
+            box.insertBefore(bar, box.firstChild || null);
+            return bar;
+        }
+
+        function renderBar(bar, cascadeId, state, loading) {
+            if (!bar) return;
+            bar.setAttribute('data-cascade-id', cascadeId || '');
+            bar.innerHTML = '';
+
+            const left = document.createElement('div');
+            left.style.cssText = 'display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0;';
+
+            const titleSpan = document.createElement('span');
+            titleSpan.style.cssText = 'font-weight:600;';
+            const detailSpan = document.createElement('span');
+            detailSpan.style.cssText = 'opacity:0.78;';
+
+            if (!cascadeId) {
+                titleSpan.textContent = '⚡ 本对话消耗';
+                detailSpan.textContent = '0 Token（新对话）';
+                bar.title = '当前为新对话，发送消息后将自动统计累计 Token 消耗';
+            } else if (!state) {
+                titleSpan.textContent = '⚡ 本对话消耗';
+                detailSpan.textContent = loading ? '读取中...' : '0 Token';
+                bar.title = '正在读取当前对话的累计 Token 消耗';
+            } else {
+                titleSpan.textContent = '⚡ 对话消耗 ' + formatTokenCount(state.totalTokens);
+                let detail = '输入 ' + formatTokenCount(state.inputTokens) + ' · 缓存 ' + formatTokenCount(state.cacheReadTokens) + ' · 输出 ' + formatTokenCount(state.outputTokens);
+                if (state.lastContextTokens > 0) {
+                    detail += ' · 上下文 ~' + formatTokenCount(state.lastContextTokens);
+                }
+                detailSpan.textContent = detail;
+                bar.title =
+                    '当前对话累计 Token 消耗\n' +
+                    '总计: ' + state.totalTokens.toLocaleString() + '\n' +
+                    '新输入: ' + state.inputTokens.toLocaleString() + '\n' +
+                    '缓存命中: ' + state.cacheReadTokens.toLocaleString() + '\n' +
+                    '模型输出: ' + state.outputTokens.toLocaleString() +
+                    ' (思考 ' + state.thinkingTokens.toLocaleString() + ' / 正文 ' + state.responseTokens.toLocaleString() + ')\n' +
+                    '最近请求上下文: ~' + state.lastContextTokens.toLocaleString() + '\n' +
+                    '累计模型调用: ' + state.calls + ' 次';
+            }
+
+            left.appendChild(titleSpan);
+            left.appendChild(detailSpan);
+            bar.appendChild(left);
+
+            const refreshBtn = document.createElement('button');
+            refreshBtn.type = 'button';
+            refreshBtn.textContent = loading ? '...' : '↻';
+            refreshBtn.title = '刷新当前对话 Token 统计（Shift+点击 全量重算）';
+            refreshBtn.style.cssText = 'background:transparent; border:none; color:inherit; cursor:pointer; padding:0 2px; font-size:11px; opacity:0.75; flex-shrink:0;';
+            refreshBtn.onclick = function(e) {
+                if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+                if (!cascadeId) return;
+                fetchTokenUsage(cascadeId, Boolean(e && e.shiftKey));
+            };
+            bar.appendChild(refreshBtn);
+        }
+
+        function rerenderMatchingBars(cascadeId) {
+            const bars = document.querySelectorAll('[data-agy-cn-token-bar="true"]');
+            const state = tokenCache.get(cascadeId) || null;
+            const loading = inFlight.has(cascadeId);
+            for (let i = 0; i < bars.length; i++) {
+                const b = bars[i];
+                if (b && b.getAttribute('data-cascade-id') === cascadeId) {
+                    renderBar(b, cascadeId, state, loading);
+                }
+            }
+        }
+
+        async function fetchTokenUsage(cascadeId, resetOffset) {
+            if (!cascadeId || inFlight.has(cascadeId) || !isTokenWidgetEnabled()) return;
+            inFlight.add(cascadeId);
+            if (resetOffset) tokenCache.delete(cascadeId);
+            rerenderMatchingBars(cascadeId);
+            try {
+                const csrf = (window.__APP_CONFIG__ && window.__APP_CONFIG__.csrfToken) ||
+                    (typeof localStorage !== 'undefined' && localStorage.getItem('agy_session_csrf_token')) || '';
+                const prev = tokenCache.get(cascadeId) || null;
+                const offset = prev ? prev.offset : 0;
+                const res = await fetch('/exa.language_server_pb.LanguageServerService/GetCascadeTrajectoryGeneratorMetadata', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-codeium-csrf-token': csrf,
+                    },
+                    body: JSON.stringify({
+                        cascadeId: cascadeId,
+                        generatorMetadataOffset: offset,
+                    }),
+                });
+                if (res && res.ok) {
+                    const data = await res.json();
+                    const items = Array.isArray(data && data.generatorMetadata) ? data.generatorMetadata : [];
+                    const next = aggregateGeneratorMetadata(prev, items);
+                    tokenCache.set(cascadeId, next);
+                }
+            } catch {} finally {
+                inFlight.delete(cascadeId);
+                rerenderMatchingBars(cascadeId);
+            }
+        }
+
+        function syncTokenBars(shouldFetch) {
+            try {
+                if (!isTokenWidgetEnabled()) {
+                    removeAllTokenBars();
+                    return;
+                }
+                const boxes = document.querySelectorAll('[data-testid="agent-input-box"]');
+                const seenIds = new Set();
+                for (let i = 0; i < boxes.length; i++) {
+                    const box = boxes[i];
+                    const cascadeId = resolveCascadeIdForBox(box);
+                    const bar = ensureTokenBar(box);
+                    const cached = cascadeId ? (tokenCache.get(cascadeId) || null) : null;
+                    renderBar(bar, cascadeId, cached, cascadeId ? inFlight.has(cascadeId) : false);
+                    if (cascadeId && !seenIds.has(cascadeId)) {
+                        seenIds.add(cascadeId);
+                        if (shouldFetch || !tokenCache.has(cascadeId)) {
+                            fetchTokenUsage(cascadeId, false);
+                        }
+                    }
+                }
+            } catch {}
+        }
+
+        setInterval(() => syncTokenBars(false), 1200);
+        setInterval(() => {
+            try {
+                if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+                syncTokenBars(true);
+            } catch {}
+        }, 4000);
+
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+            window.addEventListener('focus', () => syncTokenBars(true));
+        }
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') syncTokenBars(true);
+            });
+        }
+        setTimeout(() => syncTokenBars(true), 800);
+    }
+
     // 极速初始化：在文档最早可观测阶段立即挂载，支持零重启中英热切与 Shadow DOM 穿透
     let lastTranslationEnabled = isTranslationEnabled();
     const OBSERVER_OPTS = {
@@ -1640,6 +1895,7 @@
         }
         hookShadowDom();
         try { initQuotaWidget(); } catch {}
+        try { initTokenWidget(); } catch {}
         if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
             window.addEventListener('load', rescanVisibleDom);
         }

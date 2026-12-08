@@ -36,7 +36,7 @@ const panelHtmlPath = path.join(rootDir, 'app', 'dist', 'panel.html');
 
 const server = new McpServer({
   name: 'Antigravity-CN',
-  version: '3.0.1',
+  version: '3.1.0',
 });
 
 registerAppResource(
@@ -120,17 +120,19 @@ registerAppTool(
     inputSchema: {
       autoCheckAndApply: z.boolean().optional(),
       showQuotaWidget: z.boolean().optional(),
+      showTokenWidget: z.boolean().optional(),
       enableTranslation: z.boolean().optional(),
       collectMissedUi: z.boolean().optional(),
       pluginUpdateMode: z.enum(['notify', 'silent', 'off']).optional(),
     },
     _meta: { ui: { visibility: ['app'] } },
   },
-  async ({ autoCheckAndApply, showQuotaWidget, enableTranslation, collectMissedUi, pluginUpdateMode }) => {
+  async ({ autoCheckAndApply, showQuotaWidget, showTokenWidget, enableTranslation, collectMissedUi, pluginUpdateMode }) => {
     const { dataDir } = resolvePaths(dataDirArg);
     const patch = {};
     if (typeof autoCheckAndApply === 'boolean') patch.autoCheckAndApply = autoCheckAndApply;
     if (typeof showQuotaWidget === 'boolean') patch.showQuotaWidget = showQuotaWidget;
+    if (typeof showTokenWidget === 'boolean') patch.showTokenWidget = showTokenWidget;
     if (typeof enableTranslation === 'boolean') patch.enableTranslation = enableTranslation;
     if (typeof collectMissedUi === 'boolean') patch.collectMissedUi = collectMissedUi;
     if (pluginUpdateMode) patch.pluginUpdateMode = pluginUpdateMode;
@@ -143,6 +145,9 @@ registerAppTool(
     }
     if (typeof showQuotaWidget === 'boolean') {
       logs.push(`已${showQuotaWidget ? '开启' : '关闭'}「左侧栏底部额度显示（双行进度条）」，约 1.5 秒内实时生效（无需重启）。`);
+    }
+    if (typeof showTokenWidget === 'boolean') {
+      logs.push(`已${showTokenWidget ? '开启' : '关闭'}「对话框顶部 Token 消耗显示」，约 1.5 秒内实时生效（无需重启）。`);
     }
     if (typeof enableTranslation === 'boolean') {
       logs.push(`已${enableTranslation ? '启用' : '暂停'}「中文界面翻译（免还原实时热切换）」，约 2 秒内原地切换（无需重启）。`);

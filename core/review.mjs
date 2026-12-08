@@ -53,8 +53,8 @@ export async function runReview(dataDirArg) {
   };
 
   const wrappedCode = `
-let translateTextFunc, translateNodeFunc, shouldSkipElemFunc, parseQuotaDataFunc, parseQuotaSummaryFunc, restoreAllFunc, matchTypedFunc;
-${injectionCode.replace('(function() {', '(function() {\n  translateTextFunc = translateText;\n  translateNodeFunc = translateNode;\n  shouldSkipElemFunc = shouldSkipElement;\n  parseQuotaDataFunc = parseQuotaData;\n  parseQuotaSummaryFunc = parseQuotaSummary;\n  restoreAllFunc = restoreAllTranslations;\n  matchTypedFunc = matchTypedTemplates;')}
+let translateTextFunc, translateNodeFunc, shouldSkipElemFunc, parseQuotaDataFunc, parseQuotaSummaryFunc, restoreAllFunc, matchTypedFunc, formatTokenCountFunc, aggregateGenMetaFunc;
+${injectionCode.replace('(function() {', '(function() {\n  translateTextFunc = translateText;\n  translateNodeFunc = translateNode;\n  shouldSkipElemFunc = shouldSkipElement;\n  parseQuotaDataFunc = parseQuotaData;\n  parseQuotaSummaryFunc = parseQuotaSummary;\n  restoreAllFunc = restoreAllTranslations;\n  matchTypedFunc = matchTypedTemplates;\n  formatTokenCountFunc = formatTokenCount;\n  aggregateGenMetaFunc = aggregateGeneratorMetadata;')}
 this.translateText = translateTextFunc;
 this.translateNode = translateNodeFunc;
 this.shouldSkipElement = shouldSkipElemFunc;
@@ -62,6 +62,8 @@ this.parseQuotaData = parseQuotaDataFunc;
 this.parseQuotaSummary = parseQuotaSummaryFunc;
 this.restoreAllTranslations = restoreAllFunc;
 this.matchTypedTemplates = matchTypedFunc;
+this.formatTokenCount = formatTokenCountFunc;
+this.aggregateGeneratorMetadata = aggregateGenMetaFunc;
 `;
 
   vm.createContext(sandbox);
@@ -74,6 +76,8 @@ this.matchTypedTemplates = matchTypedFunc;
   const parseQuotaSummary = sandbox.parseQuotaSummary;
   const restoreAllTranslations = sandbox.restoreAllTranslations;
   const matchTypedTemplates = sandbox.matchTypedTemplates;
+  const formatTokenCount = sandbox.formatTokenCount;
+  const aggregateGeneratorMetadata = sandbox.aggregateGeneratorMetadata;
 
   let totalTests = 0;
   let passedTests = 0;
@@ -628,6 +632,48 @@ this.matchTypedTemplates = matchTypedFunc;
     }
   }
   assert('全量核心词条与修复后正则 100% 匹配', casesPassed);
+
+  assert(
+    'formatTokenCount 正确格式化 0 / K / M 级 Token 数值',
+    formatTokenCount(0) === '0' &&
+      formatTokenCount(856) === '856' &&
+      formatTokenCount(12500) === '12.5K' &&
+      formatTokenCount(252700000) === '252.7M'
+  );
+
+  const tokBatch1 = aggregateGeneratorMetadata(null, [
+    { chatModel: { usage: { inputTokens: '1000', cacheReadTokens: '4000', outputTokens: '300', thinkingOutputTokens: '100', responseOutputTokens: '200' } } },
+    { chatModel: { usage: { inputTokens: '500', cacheReadTokens: '4500', outputTokens: '200', thinkingOutputTokens: '50', responseOutputTokens: '150' } } },
+  ]);
+  const tokBatch2 = aggregateGeneratorMetadata(tokBatch1, [
+    { chatModel: { usage: { inputTokens: '200', cacheReadTokens: '5000', outputTokens: '400', thinkingOutputTokens: '120', responseOutputTokens: '280' } } },
+  ]);
+  assert(
+    'aggregateGeneratorMetadata 支持增量 offset 累加并准确计算输入/缓存/输出/上下文',
+    tokBatch2.offset === 3 &&
+      tokBatch2.calls === 3 &&
+      tokBatch2.inputTokens === 1700 &&
+      tokBatch2.cacheReadTokens === 13500 &&
+      tokBatch2.outputTokens === 900 &&
+      tokBatch2.thinkingTokens === 270 &&
+      tokBatch2.responseTokens === 630 &&
+      tokBatch2.totalTokens === 16100 &&
+      tokBatch2.lastContextTokens === 5200
+  );
+
+  const ipcBridgeSrc = asar.extractFile(paths.asarFile, 'dist/ipcHandlers.js').toString('utf8');
+  assert(
+    '主进程 dist/ipcHandlers.js 已注入原生 app.relaunch() 冷重启监听桥',
+    ipcBridgeSrc.includes('restart-request.json') && ipcBridgeSrc.includes('appMod.relaunch()')
+  );
+
+  const i18nCoreSrc = fs.readFileSync(path.join(paths.pluginRoot, 'server', 'i18n-core.mjs'), 'utf8');
+  assert(
+    'scheduleRestart 支持双阶段冷重启、清理 ELECTRON_RUN_AS_NODE 与 Windows 托盘兜底',
+    i18nCoreSrc.includes('restart-request.json') &&
+      i18nCoreSrc.includes('delete cleanEnv.ELECTRON_RUN_AS_NODE') &&
+      i18nCoreSrc.includes('taskkill /F /T /IM Antigravity.exe')
+  );
 
   // 6. 往返无损测试（与当前官方备份 app.asar.bak 校验 SHA256）
   console.log('\n【对抗性审查 6】一键还原与重编译往返无损测试 (Round-trip Test)');

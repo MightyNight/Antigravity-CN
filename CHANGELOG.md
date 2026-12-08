@@ -1,5 +1,16 @@
 # 更新日志 (Changelog)
 
+## v3.1.0 (2026-12-08)
+
+### ✨ 对话顶部实时 Token 消耗栏 + 彻底冷重启修复
+- **彻底修复「🔄 重启生效」仅关闭窗口未完全退出的问题**：
+  - 修复 Windows 开启后台托盘驻留（`RUN_IN_BACKGROUND`）时，`taskkill /IM` 仅隐藏窗口到系统托盘而不退出 Electron 主进程、导致既不重开新窗口也未重新加载新 `app.asar` 的缺陷；
+  - 在主进程 `HOST_BRIDGE` 新增原生 `app.relaunch() + app.quit()`（含 3s `app.exit(0)` 兜底）信号监听器，并升级 `server/i18n-core.mjs` `scheduleRestart()` 为双阶段冷重启：优先触发宿主原生冷重启；旧版进程未消费信号时自动升级为强清进程树（`taskkill /F /T /IM Antigravity.exe` / macOS `killall` / Linux `pkill -9`），并在拉起新实例前清理 `ELECTRON_RUN_AS_NODE` 环境变量，确保 100% 彻底退出并自动打开加载最新汉化的全新窗口。
+- **新增「对话框顶部实时 Token 消耗条」**：
+  - 在每个对话输入框（`[data-testid="agent-input-box"]`）上方自动挂载紧凑消耗条（支持多栏/分栏独立统计），通过 `GetCascadeTrajectoryGeneratorMetadata` 的 `generatorMetadataOffset` 增量拉取并累加当前对话的 **总消耗、新输入、缓存命中、模型输出（含思考/正文）及最近请求上下文大小**，悬停查看完整明细，支持手动刷新与 `Shift+点击` 全量重算；
+  - 控制中心与 `set_config` 同步新增「对话框顶部 Token 消耗条」实时开关（默认开启，约 1.5 秒内免重启热切换）。
+- **对抗性审查升级至 60/60**：新增 `formatTokenCount`、`aggregateGeneratorMetadata` 增量累加、主进程 `app.relaunch()` 桥接与 `scheduleRestart()` 托盘兜底及环境变量清理 4 项验证。
+
 ## v3.0.1 (2026-12-08)
 
 ### 🐛 热修复 — MCP Server 启动崩溃、渲染器稳定性与 Hooks 格式兼容

@@ -75,7 +75,7 @@ curl -fsSL https://raw.githubusercontent.com/MightyNight/Antigravity-CN/main/ins
 
 ### 方式二：下载一键安装包（免命令行）
 
-1. 前往 [**Releases 最新版本页**](https://github.com/MightyNight/Antigravity-CN/releases/latest) 下载 `Antigravity-CN-v3.0.1.zip`；
+1. 前往 [**Releases 最新版本页**](https://github.com/MightyNight/Antigravity-CN/releases/latest) 下载 `Antigravity-CN-v3.1.0.zip`；
 2. 解压后，双击运行文件夹内的 **`一键安装.bat`**（自动检测并补装 Node.js、复制到插件目录、安装依赖并完成首次汉化注入）；
 3. **完全退出并重启 Antigravity**（Windows 请在右下角托盘右键退出后重开）。
 

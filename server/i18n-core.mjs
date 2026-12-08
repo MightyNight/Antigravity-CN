@@ -12,6 +12,7 @@ export function readConfig(dataDir) {
   const defaults = {
     autoCheckAndApply: false,
     showQuotaWidget: false,
+    showTokenWidget: true,
     enableTranslation: true,
     collectMissedUi: true,
     pluginUpdateMode: 'notify',
@@ -119,6 +120,7 @@ export function getStatus(dataDirArg) {
     needsReinject,
     autoCheckAndApply: Boolean(cfg.autoCheckAndApply),
     showQuotaWidget: Boolean(cfg.showQuotaWidget),
+    showTokenWidget: cfg.showTokenWidget !== false,
     enableTranslation: cfg.enableTranslation !== false,
     collectMissedUi: cfg.collectMissedUi !== false,
     pluginUpdateMode: ['notify', 'silent', 'off'].includes(cfg.pluginUpdateMode) ? cfg.pluginUpdateMode : 'notify',
@@ -268,9 +270,23 @@ export function scheduleRestart(dataDirArg) {
     return { ok: false, output: `未找到客户端可执行文件: ${exePath}` };
   }
 
+  const reqPath = path.join(paths.dataDir, 'restart-request.json');
+  try {
+    fs.writeFileSync(reqPath, JSON.stringify({ requestedAt: Date.now(), source: 'antigravity-cn' }), 'utf8');
+  } catch {}
+
   const restartScript = `
+    const fs = require('fs');
     const { execSync, spawn } = require('child_process');
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const reqPath = ${JSON.stringify(reqPath)};
+    const exePath = ${JSON.stringify(exePath)};
+    function spawnCleanApp(cmd, args) {
+      const cleanEnv = Object.assign({}, process.env);
+      delete cleanEnv.ELECTRON_RUN_AS_NODE;
+      const child = spawn(cmd, args, { detached: true, stdio: 'ignore', env: cleanEnv });
+      child.unref();
+    }
     function isWinRunning() {
       try {
         const out = execSync('tasklist /FI "IMAGENAME eq Antigravity.exe" /NH', { encoding: 'utf8', windowsHide: true });
@@ -279,41 +295,109 @@ export function scheduleRestart(dataDirArg) {
         return false;
       }
     }
+    function isMacRunning() {
+      try {
+        execSync('pgrep -x Antigravity', { stdio: 'ignore' });
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    function isLinuxRunning() {
+      try {
+        execSync('pgrep -x antigravity', { stdio: 'ignore' });
+        return true;
+      } catch {
+        return false;
+      }
+    }
     (async () => {
-      await sleep(1200);
+      await sleep(1600);
+      const consumedByHost = !fs.existsSync(reqPath);
+      if (consumedByHost) {
+        let sawDown = false;
+        for (let i = 0; i < 16; i++) {
+          await sleep(500);
+          const running = process.platform === 'win32'
+            ? isWinRunning()
+            : (process.platform === 'darwin' ? isMacRunning() : isLinuxRunning());
+          if (!running) {
+            sawDown = true;
+            await sleep(2500);
+            const stillDown = process.platform === 'win32'
+              ? !isWinRunning()
+              : (process.platform === 'darwin' ? !isMacRunning() : !isLinuxRunning());
+            if (stillDown) {
+              if (process.platform === 'darwin') spawnCleanApp('open', ['-a', 'Antigravity']);
+              else spawnCleanApp(exePath, []);
+            }
+            return;
+          }
+        }
+        if (sawDown) return;
+      } else {
+        try { fs.unlinkSync(reqPath); } catch {}
+      }
+
       if (process.platform === 'win32') {
         try { execSync('taskkill /IM Antigravity.exe', { stdio: 'ignore', windowsHide: true }); } catch {}
         let exited = false;
-        for (let i = 0; i < 16; i++) {
+        for (let i = 0; i < 6; i++) {
           await sleep(500);
           if (!isWinRunning()) { exited = true; break; }
         }
+        if (!exited) {
+          try { execSync('taskkill /F /T /IM Antigravity.exe', { stdio: 'ignore', windowsHide: true }); } catch {}
+          for (let i = 0; i < 12; i++) {
+            await sleep(500);
+            if (!isWinRunning()) { exited = true; break; }
+          }
+        }
         if (!exited) return;
-        const child = spawn(${JSON.stringify(exePath)}, [], { detached: true, stdio: 'ignore' });
-        child.unref();
+        await sleep(800);
+        spawnCleanApp(exePath, []);
       } else if (process.platform === 'darwin') {
         try { execSync("osascript -e 'quit app \\"Antigravity\\"'", { stdio: 'ignore' }); } catch {}
-        await sleep(2500);
-        const child = spawn('open', ['-a', 'Antigravity'], { detached: true, stdio: 'ignore' });
-        child.unref();
+        let exited = false;
+        for (let i = 0; i < 8; i++) {
+          await sleep(500);
+          if (!isMacRunning()) { exited = true; break; }
+        }
+        if (!exited) {
+          try { execSync('killall Antigravity', { stdio: 'ignore' }); } catch {}
+          await sleep(1000);
+        }
+        spawnCleanApp('open', ['-a', 'Antigravity']);
       } else {
         try { execSync('pkill -x antigravity', { stdio: 'ignore' }); } catch {}
-        await sleep(2000);
-        const child = spawn(${JSON.stringify(exePath)}, [], { detached: true, stdio: 'ignore' });
-        child.unref();
+        let exited = false;
+        for (let i = 0; i < 8; i++) {
+          await sleep(500);
+          if (!isLinuxRunning()) { exited = true; break; }
+        }
+        if (!exited) {
+          try { execSync('pkill -9 -x antigravity', { stdio: 'ignore' }); } catch {}
+          await sleep(1000);
+        }
+        spawnCleanApp(exePath, []);
       }
     })();
   `;
 
+  const helperEnv = Object.assign({}, process.env);
+  if (/antigravity/i.test(path.basename(process.execPath))) {
+    helperEnv.ELECTRON_RUN_AS_NODE = '1';
+  }
   const helper = spawn(process.execPath, ['-e', restartScript], {
     detached: true,
     stdio: 'ignore',
     windowsHide: true,
+    env: helperEnv,
   });
   helper.unref();
 
   return {
     ok: true,
-    output: '已安排独立后台重启任务，Antigravity 将在约 2 秒后自动退出并重新启动以加载最新汉化。',
+    output: '已发送完全重启指令：Antigravity 将彻底退出后台常驻进程并自动打开全新窗口，约 2-4 秒后生效...',
   };
 }

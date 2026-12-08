@@ -51,12 +51,14 @@ export function buildInjectionCode(coreDir = resolvePaths().coreDir, dataDir = r
   const cfgPath = path.join(dataDir, 'config.json');
 
   let showQuotaWidget = false;
+  let showTokenWidget = true;
   let enableTranslation = true;
   let collectMissedUi = true;
   try {
     if (fs.existsSync(cfgPath)) {
       const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
       showQuotaWidget = Boolean(cfg.showQuotaWidget);
+      if (typeof cfg.showTokenWidget === 'boolean') showTokenWidget = cfg.showTokenWidget;
       if (typeof cfg.enableTranslation === 'boolean') enableTranslation = cfg.enableTranslation;
       if (typeof cfg.collectMissedUi === 'boolean') collectMissedUi = cfg.collectMissedUi;
     }
@@ -100,6 +102,7 @@ export function buildInjectionCode(coreDir = resolvePaths().coreDir, dataDir = r
   code = code.replace('/*__DICT_JSON__*/{}', () => dictJson);
   code = code.replace('/*__SKILL_PREFIXES_JSON__*/[]', () => skillsJson);
   code = code.replace('/*__SHOW_QUOTA_WIDGET__*/false', () => String(showQuotaWidget));
+  code = code.replace('/*__SHOW_TOKEN_WIDGET__*/true', () => String(showTokenWidget));
   code = code.replace('/*__ENABLE_TRANSLATION__*/true', () => String(enableTranslation));
   code = code.replace('/*__COLLECT_MISSED_UI__*/true', () => String(collectMissedUi));
   return code;
@@ -445,6 +448,26 @@ function buildHostBridge(pluginRootPath) {
                     });
                 } catch (e) {}
             });
+        }
+        if (appMod && !globalThis.__agyCnRestartWatcher) {
+            globalThis.__agyCnRestartWatcher = true;
+            setInterval(function() {
+                try {
+                    var reqPath = pathMod.join(getDataDir(), 'restart-request.json');
+                    if (!fsMod.existsSync(reqPath)) return;
+                    var raw = '';
+                    try { raw = fsMod.readFileSync(reqPath, 'utf8'); } catch (e) {}
+                    try { fsMod.unlinkSync(reqPath); } catch (e) {}
+                    var req = {};
+                    try { req = JSON.parse(raw || '{}'); } catch (e) {}
+                    if (req && req.requestedAt && (Date.now() - Number(req.requestedAt) > 30000)) return;
+                    if (typeof appMod.relaunch === 'function') appMod.relaunch();
+                    if (typeof appMod.quit === 'function') appMod.quit();
+                    setTimeout(function() {
+                        try { if (typeof appMod.exit === 'function') appMod.exit(0); } catch (e) {}
+                    }, 3000);
+                } catch (e) {}
+            }, 800);
         }
     } catch (e) {}
 })();
