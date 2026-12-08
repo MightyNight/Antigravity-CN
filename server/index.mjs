@@ -1,7 +1,6 @@
 import fs from 'fs';
 import path from 'path';
 import { execFileSync } from 'child_process';
-import { fileURLToPath } from 'url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -20,23 +19,19 @@ import {
   clearIncrementalData,
 } from './i18n-core.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const rootDir = fs.existsSync(path.join(__dirname, '..', 'plugin.json'))
-  ? path.resolve(__dirname, '..')
-  : path.resolve(__dirname, '..', '..');
-
 function parseDataDirArg() {
   const arg = process.argv.find((a) => a.startsWith('--data_dir='));
   return arg ? arg.slice('--data_dir='.length) : undefined;
 }
 
 const dataDirArg = parseDataDirArg();
+const { pluginRoot: rootDir } = resolvePaths(dataDirArg);
 const APP_URI = 'ui://antigravity-cn/panel.html';
 const panelHtmlPath = path.join(rootDir, 'app', 'dist', 'panel.html');
 
 const server = new McpServer({
   name: 'Antigravity-CN',
-  version: '3.1.2',
+  version: '4.0.0',
 });
 
 registerAppResource(
@@ -45,7 +40,10 @@ registerAppResource(
   APP_URI,
   { mimeType: RESOURCE_MIME_TYPE },
   async () => {
-    const html = fs.readFileSync(panelHtmlPath, 'utf8');
+    let html = '<!doctype html><html lang="zh-CN"><body style="font-family:sans-serif;padding:24px;"><h3>Antigravity-CN 控制面板未构建</h3><p>缺少 app/dist/panel.html，请在插件目录运行 <code>npm run build</code> 后重试。</p></body></html>';
+    if (fs.existsSync(panelHtmlPath)) {
+      html = fs.readFileSync(panelHtmlPath, 'utf8');
+    }
     return {
       contents: [
         {
@@ -181,7 +179,7 @@ registerAppTool(
   },
   async () => {
     const logs = [];
-    const scanBefore = runScript('scan.mjs', dataDirArg);
+    runScript('scan.mjs', dataDirArg);
     let status = getStatus(dataDirArg);
     const missingBefore = status.untranslatedReport?.untranslatedCount ?? 0;
 
@@ -211,7 +209,7 @@ registerAppTool(
     }
 
     logs.push('\n=== [3/4] 正在刷新复检报告 ===');
-    const scanAfter = runScript('scan.mjs', dataDirArg);
+    runScript('scan.mjs', dataDirArg);
     status = getStatus(dataDirArg);
     const missingAfter = status.untranslatedReport?.untranslatedCount ?? 0;
     logs.push(`复检完成：剩余未翻译 ${missingAfter} 项（可点击「🔄 重启 Antigravity」立即生效）。`);
@@ -399,8 +397,11 @@ registerAppTool(
     if (force) cliArgs.push('--force');
     let updateInfo = { status: 'offline_or_skipped', hasUpdate: false, updated: false };
     try {
+      const updEnv = { ...process.env };
+      if (process.versions?.electron) updEnv.ELECTRON_RUN_AS_NODE = '1';
       const stdout = execFileSync(process.execPath, cliArgs, {
         cwd: rootDir,
+        env: updEnv,
         encoding: 'utf8',
         timeout: 10000,
       }).trim();
@@ -437,8 +438,11 @@ registerAppTool(
     let updateInfo = { status: 'offline_or_skipped', hasUpdate: false, updated: false, message: '' };
     const logs = [];
     try {
+      const updEnv = { ...process.env };
+      if (process.versions?.electron) updEnv.ELECTRON_RUN_AS_NODE = '1';
       const stdout = execFileSync(process.execPath, [scriptPath, '--apply', '--json'], {
         cwd: rootDir,
+        env: updEnv,
         encoding: 'utf8',
         timeout: 45000,
       }).trim();
@@ -508,7 +512,10 @@ registerAppTool(
 try {
   const legacyDir = path.join(rootDir, '..', 'antigravity-i18n-plugin');
   if (fs.existsSync(legacyDir) && !fs.existsSync(path.join(legacyDir, 'plugin.json'))) {
-    fs.rmSync(legacyDir, { recursive: true, force: true });
+    const st = fs.lstatSync(legacyDir);
+    if (st.isDirectory() && !st.isSymbolicLink()) {
+      fs.rmSync(legacyDir, { recursive: true, force: true });
+    }
   }
 } catch {}
 

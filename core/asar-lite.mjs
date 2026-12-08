@@ -3,6 +3,8 @@ import fs from 'fs';
 import path from 'path';
 
 const BLOCK_SIZE = 4 * 1024 * 1024;
+const MAX_HEADER_JSON_BYTES = 64 * 1024 * 1024;
+const FORBIDDEN_SEGMENTS = new Set(['.', '..', '__proto__', 'constructor', 'prototype']);
 
 export function uncacheAll() {
   // Zero-dependency stateless reader; kept for API compatibility.
@@ -11,13 +13,21 @@ export function uncacheAll() {
 export function readHeader(asarPath) {
   const fd = fs.openSync(asarPath, 'r');
   try {
+    const fileSize = fs.fstatSync(fd).size;
+    if (fileSize < 16) throw new Error(`Invalid ASAR file (too small): ${asarPath}`);
     const pre = Buffer.allocUnsafe(16);
     const readPre = fs.readSync(fd, pre, 0, 16, 0);
     if (readPre < 16) throw new Error(`Invalid ASAR file (too small): ${asarPath}`);
     const headerSize = pre.readUInt32LE(4);
     const jsonLen = pre.readUInt32LE(12);
     const dataOffset = 8 + headerSize;
-    if (jsonLen <= 0 || dataOffset > fs.fstatSync(fd).size) {
+    if (
+      jsonLen <= 0 ||
+      jsonLen > MAX_HEADER_JSON_BYTES ||
+      headerSize < jsonLen + 8 ||
+      16 + jsonLen > fileSize ||
+      dataOffset > fileSize
+    ) {
       throw new Error(`Corrupted ASAR header in ${asarPath}`);
     }
     const jsonBuf = Buffer.allocUnsafe(jsonLen);
@@ -30,8 +40,41 @@ export function readHeader(asarPath) {
   }
 }
 
+export function computeAsarHeaderSha256(asarPath) {
+  const fd = fs.openSync(asarPath, 'r');
+  try {
+    const fileSize = fs.fstatSync(fd).size;
+    if (fileSize < 16) throw new Error(`Invalid ASAR file: ${asarPath}`);
+    const pre = Buffer.allocUnsafe(16);
+    if (fs.readSync(fd, pre, 0, 16, 0) < 16) throw new Error(`Invalid ASAR header: ${asarPath}`);
+    const jsonLen = pre.readUInt32LE(12);
+    if (jsonLen <= 0 || jsonLen > MAX_HEADER_JSON_BYTES || 16 + jsonLen > fileSize) {
+      throw new Error(`Corrupted ASAR header in ${asarPath}`);
+    }
+    const jsonBuf = Buffer.allocUnsafe(jsonLen);
+    if (fs.readSync(fd, jsonBuf, 0, jsonLen, 16) !== jsonLen) {
+      throw new Error(`Truncated ASAR header in ${asarPath}`);
+    }
+    return crypto.createHash('sha256').update(jsonBuf).digest('hex');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function normalizeRelPath(relPath) {
-  return String(relPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  const raw = String(relPath || '');
+  if (raw.startsWith('/') || raw.startsWith('\\') || /^[A-Za-z]:/.test(raw) || raw.includes('\0')) {
+    throw new Error(`Unsafe ASAR relative path: ${raw}`);
+  }
+  const normalized = raw.replace(/\\/g, '/').replace(/^\/+/, '');
+  const parts = normalized.split('/').filter(Boolean);
+  if (parts.length === 0) throw new Error(`Empty ASAR relative path: ${raw}`);
+  for (const seg of parts) {
+    if (FORBIDDEN_SEGMENTS.has(seg)) {
+      throw new Error(`Unsafe ASAR path segment "${seg}" in "${raw}"`);
+    }
+  }
+  return parts.join('/');
 }
 
 function findEntry(header, relPath) {
@@ -50,15 +93,18 @@ function ensureEntry(header, relPath) {
   const parts = normalizeRelPath(relPath).split('/').filter(Boolean);
   let cur = header;
   for (let i = 0; i < parts.length - 1; i++) {
+    const part = parts[i];
     if (!cur.files) cur.files = {};
-    if (!cur.files[parts[i]] || !cur.files[parts[i]].files) {
-      cur.files[parts[i]] = { files: {} };
+    if (!Object.prototype.hasOwnProperty.call(cur.files, part) || !cur.files[part] || !cur.files[part].files) {
+      cur.files[part] = { files: {} };
     }
-    cur = cur.files[parts[i]];
+    cur = cur.files[part];
   }
   if (!cur.files) cur.files = {};
   const leaf = parts[parts.length - 1];
-  if (!cur.files[leaf]) cur.files[leaf] = {};
+  if (!Object.prototype.hasOwnProperty.call(cur.files, leaf) || !cur.files[leaf]) {
+    cur.files[leaf] = {};
+  }
   return cur.files[leaf];
 }
 
@@ -87,15 +133,29 @@ export function extractFile(asarPath, relPath) {
   if (!entry || entry.files) {
     throw new Error(`"${cleanRel}" was not found in "${asarPath}"`);
   }
+  if (entry.link) {
+    throw new Error(`Cannot extract symlink entry "${cleanRel}" from "${asarPath}"`);
+  }
   if (entry.unpacked) {
-    const unpackedFile = path.join(`${asarPath}.unpacked`, ...cleanRel.split('/'));
+    const unpackedRoot = path.resolve(`${asarPath}.unpacked`);
+    const unpackedFile = path.resolve(unpackedRoot, ...cleanRel.split('/'));
+    if (!unpackedFile.startsWith(unpackedRoot + path.sep) && unpackedFile !== unpackedRoot) {
+      throw new Error(`Unsafe unpacked ASAR path: ${cleanRel}`);
+    }
     return fs.readFileSync(unpackedFile);
   }
-  const size = Number(entry.size || 0);
+  const size = Number(entry.size ?? 0);
+  const offset = Number(entry.offset ?? 0);
+  if (!Number.isSafeInteger(size) || size < 0 || !Number.isSafeInteger(offset) || offset < 0) {
+    throw new Error(`Invalid ASAR entry bounds for "${cleanRel}" in "${asarPath}"`);
+  }
   if (size === 0) return Buffer.alloc(0);
-  const offset = Number(entry.offset || 0);
   const fd = fs.openSync(asarPath, 'r');
   try {
+    const fileSize = fs.fstatSync(fd).size;
+    if (dataOffset + offset + size > fileSize) {
+      throw new Error(`Out-of-bounds ASAR entry "${cleanRel}" in "${asarPath}"`);
+    }
     const buf = Buffer.allocUnsafe(size);
     const bytesRead = fs.readSync(fd, buf, 0, size, dataOffset + offset);
     if (bytesRead !== size) {
@@ -107,34 +167,12 @@ export function extractFile(asarPath, relPath) {
   }
 }
 
-export function extractAll(asarPath, destDir) {
-  const { header, dataOffset } = readHeader(asarPath);
-  const fd = fs.openSync(asarPath, 'r');
-  try {
-    function walk(node, relDir) {
-      if (!node || !node.files) return;
-      const targetDir = relDir ? path.join(destDir, relDir) : destDir;
-      fs.mkdirSync(targetDir, { recursive: true });
-      for (const [name, child] of Object.entries(node.files)) {
-        const nextRel = relDir ? path.join(relDir, name) : name;
-        if (child && child.files) {
-          walk(child, nextRel);
-        } else if (!child.unpacked) {
-          const outFile = path.join(destDir, nextRel);
-          const size = Number(child.size || 0);
-          if (size === 0) {
-            fs.writeFileSync(outFile, Buffer.alloc(0));
-          } else {
-            const buf = Buffer.allocUnsafe(size);
-            fs.readSync(fd, buf, 0, size, dataOffset + Number(child.offset || 0));
-            fs.writeFileSync(outFile, buf);
-          }
-        }
-      }
-    }
-    walk(header, '');
-  } finally {
-    fs.closeSync(fd);
+function writeFullSync(fd, buf, offset, len) {
+  let written = 0;
+  while (written < len) {
+    const n = fs.writeSync(fd, buf, offset + written, len - written, null);
+    if (n <= 0) throw new Error('Short write while writing ASAR file');
+    written += n;
   }
 }
 
@@ -196,9 +234,10 @@ export function patchAsarFiles(srcAsarPath, updatesMap, destAsarPath) {
 
   const headerBuf = serializePickleHeader(header);
   const srcFd = fs.openSync(srcAsarPath, 'r');
-  const dstFd = fs.openSync(destAsarPath, 'w');
+  let dstFd = -1;
   try {
-    fs.writeSync(dstFd, headerBuf, 0, headerBuf.length, null);
+    dstFd = fs.openSync(destAsarPath, 'w');
+    writeFullSync(dstFd, headerBuf, 0, headerBuf.length);
 
     const chunkSize = 4 * 1024 * 1024;
     const copyBuf = Buffer.allocUnsafe(Math.min(chunkSize, Math.max(1, baseDataLength)));
@@ -207,20 +246,25 @@ export function patchAsarFiles(srcAsarPath, updatesMap, destAsarPath) {
     while (remaining > 0) {
       const toRead = Math.min(copyBuf.length, remaining);
       const n = fs.readSync(srcFd, copyBuf, 0, toRead, readPos);
-      if (n <= 0) break;
-      fs.writeSync(dstFd, copyBuf, 0, n, null);
+      if (n <= 0) {
+        throw new Error(`Unexpected EOF while reading ASAR data from ${srcAsarPath}`);
+      }
+      writeFullSync(dstFd, copyBuf, 0, n);
       readPos += n;
       remaining -= n;
     }
 
     for (const buf of appendedBuffers) {
       if (buf.length > 0) {
-        fs.writeSync(dstFd, buf, 0, buf.length, null);
+        writeFullSync(dstFd, buf, 0, buf.length);
       }
     }
+    fs.fsyncSync(dstFd);
   } finally {
-    fs.closeSync(srcFd);
-    fs.closeSync(dstFd);
+    try { fs.closeSync(srcFd); } catch {}
+    if (dstFd !== -1) {
+      try { fs.closeSync(dstFd); } catch {}
+    }
   }
 }
 
@@ -232,10 +276,10 @@ export function verifyAsarIntegrity(asarPath, relPaths = []) {
     const cleanRel = normalizeRelPath(rel);
     const entry = findEntry(header, cleanRel);
     if (!entry || entry.files) return { ok: false, failed: cleanRel, reason: 'missing_entry' };
-    if (entry.unpacked) continue;
-    const size = Number(entry.size || 0);
-    const offset = Number(entry.offset || 0);
-    if (dataOffset + offset + size > fileSize) {
+    if (entry.unpacked || entry.link) continue;
+    const size = Number(entry.size ?? 0);
+    const offset = Number(entry.offset ?? 0);
+    if (!Number.isSafeInteger(size) || size < 0 || !Number.isSafeInteger(offset) || offset < 0 || dataOffset + offset + size > fileSize) {
       return { ok: false, failed: cleanRel, reason: 'out_of_bounds' };
     }
     if (entry.integrity && entry.integrity.algorithm === 'SHA256') {

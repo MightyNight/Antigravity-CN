@@ -1,11 +1,20 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { execFileSync, spawn } from 'child_process';
 import * as asar from '../core/asar-lite.mjs';
-import { resolvePaths, readAppVersion, INJECTION_START } from '../core/paths.mjs';
+import {
+  resolvePaths,
+  readAppVersion,
+  INJECTION_START,
+  readJsonSafe,
+  writeJsonAtomic,
+} from '../core/paths.mjs';
 import { loadCoreDictionary } from '../core/dict-loader.mjs';
 
 export { resolvePaths };
+
+const ALLOWED_SCRIPTS = new Set(['inject.mjs', 'restore.mjs', 'scan.mjs', 'auto-translate.mjs', 'review.mjs']);
 
 export function readConfig(dataDir) {
   const { configFile } = resolvePaths(dataDir);
@@ -17,50 +26,36 @@ export function readConfig(dataDir) {
     collectMissedUi: true,
     pluginUpdateMode: 'notify',
   };
-  try {
-    if (fs.existsSync(configFile)) {
-      return { ...defaults, ...JSON.parse(fs.readFileSync(configFile, 'utf8')) };
-    }
-  } catch {}
-  return defaults;
+  const parsed = readJsonSafe(configFile, null, { backupCorrupt: true, expectType: 'object' });
+  return parsed ? { ...defaults, ...parsed } : defaults;
 }
 
 export function writeConfig(dataDir, partial) {
   const { configFile } = resolvePaths(dataDir);
   const next = { ...readConfig(dataDir), ...partial };
-  fs.writeFileSync(configFile, JSON.stringify(next, null, 2), 'utf8');
+  writeJsonAtomic(configFile, next);
   return next;
 }
 
 export function readState(dataDir) {
   const { stateFile } = resolvePaths(dataDir);
-  try {
-    if (fs.existsSync(stateFile)) {
-      return JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-    }
-  } catch {}
-  return { lastAutoSync: null };
+  return readJsonSafe(stateFile, { lastAutoSync: null }, { backupCorrupt: true, expectType: 'object' });
 }
 
 export function writeState(dataDir, partial) {
   const { stateFile } = resolvePaths(dataDir);
   const next = { ...readState(dataDir), ...partial };
-  fs.writeFileSync(stateFile, JSON.stringify(next, null, 2), 'utf8');
+  writeJsonAtomic(stateFile, next);
   return next;
 }
 
 function checkAsarInjected(asarFile) {
   try {
     if (!fs.existsSync(asarFile)) return false;
-    asar.uncacheAll();
     const preload = asar.extractFile(asarFile, 'dist/preload.js').toString('utf8');
     return preload.includes(INJECTION_START);
   } catch {
-    try {
-      return fs.readFileSync(asarFile).includes(Buffer.from(INJECTION_START));
-    } catch {
-      return false;
-    }
+    return false;
   }
 }
 
@@ -77,29 +72,19 @@ export function getStatus(dataDirArg) {
   const scriptsExist = fs.existsSync(paths.coreDir + '/inject.mjs');
   const needsReinject = !isInjected;
 
-  let untranslatedReport = null;
-  try {
-    if (fs.existsSync(paths.reportFile)) {
-      untranslatedReport = JSON.parse(fs.readFileSync(paths.reportFile, 'utf8'));
-    }
-  } catch {}
+  const untranslatedReport = readJsonSafe(paths.reportFile, null, { expectType: 'object' });
 
   const countJsonEntries = (filePath, isArray = false) => {
-    try {
-      if (!fs.existsSync(filePath)) return 0;
-      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-      if (isArray) return Array.isArray(parsed) ? parsed.length : 0;
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? Object.keys(parsed).length : 0;
-    } catch {
-      return 0;
-    }
+    const parsed = readJsonSafe(filePath, null, { expectType: isArray ? 'array' : 'object' });
+    if (!parsed) return 0;
+    return isArray ? parsed.length : Object.keys(parsed).length;
   };
 
   let coreDictCount = 0;
   try {
     coreDictCount = Object.keys(loadCoreDictionary(paths.coreDir)).length;
   } catch {
-    coreDictCount = countJsonEntries(path.join(paths.coreDir, 'dictionary.json'), false);
+    coreDictCount = 0;
   }
   const userDictCount = countJsonEntries(paths.userDictFile, false);
   const userSkillCount = countJsonEntries(paths.userSkillPrefixesFile, true);
@@ -144,25 +129,36 @@ export function getStatus(dataDirArg) {
 export function clearIncrementalData(dataDirArg, scope = 'user-dict') {
   const paths = resolvePaths(dataDirArg);
   if (scope === 'missed') {
-    fs.writeFileSync(paths.runtimeMissedFile, '[]\n', 'utf8');
+    writeJsonAtomic(paths.runtimeMissedFile, []);
     return { ok: true, output: '已清空运行期捕获的待补译缓存。' };
   }
-  fs.writeFileSync(paths.userDictFile, '{}\n', 'utf8');
-  fs.writeFileSync(paths.userSkillPrefixesFile, '[]\n', 'utf8');
-  fs.writeFileSync(paths.runtimeMissedFile, '[]\n', 'utf8');
+  writeJsonAtomic(paths.userDictFile, {});
+  writeJsonAtomic(paths.userSkillPrefixesFile, []);
+  writeJsonAtomic(paths.runtimeMissedFile, []);
   return { ok: true, output: '已清空用户按需增量词库与运行期漏词缓存。' };
 }
 
 export function runScript(scriptName, dataDirArg, extraArgs = []) {
   const paths = resolvePaths(dataDirArg);
-  const scriptPath = `${paths.coreDir}/${scriptName}`;
+  if (!ALLOWED_SCRIPTS.has(scriptName)) {
+    return { ok: false, output: `拒绝执行未授权脚本: ${scriptName}` };
+  }
+  const scriptPath = path.resolve(paths.coreDir, scriptName);
+  const coreRoot = path.resolve(paths.coreDir);
+  if (!scriptPath.startsWith(coreRoot + path.sep)) {
+    return { ok: false, output: `脚本路径越界: ${scriptPath}` };
+  }
   if (!fs.existsSync(scriptPath)) {
     return { ok: false, output: `脚本不存在: ${scriptPath}` };
   }
   try {
+    const childEnv = { ...process.env, ANTIGRAVITY_I18N_DATA_DIR: paths.dataDir };
+    if (process.versions?.electron) {
+      childEnv.ELECTRON_RUN_AS_NODE = '1';
+    }
     const stdout = execFileSync(process.execPath, [scriptPath, ...extraArgs], {
       cwd: paths.pluginRoot,
-      env: { ...process.env, ANTIGRAVITY_I18N_DATA_DIR: paths.dataDir },
+      env: childEnv,
       encoding: 'utf8',
       timeout: 120000,
       maxBuffer: 10 * 1024 * 1024,
@@ -194,7 +190,7 @@ export function autoSyncIfNeeded({ dataDirArg, force = false } = {}) {
     writeState(paths.dataDir, { lastAutoSync: syncRecord });
     return {
       changed: false,
-      status: getStatus(paths.dataDir),
+      status: { ...statusBefore, lastAutoSync: syncRecord },
       log: syncRecord.message,
     };
   }
@@ -250,7 +246,7 @@ export function autoSyncIfNeeded({ dataDirArg, force = false } = {}) {
   return {
     changed: true,
     restartRequired: true,
-    status: getStatus(paths.dataDir),
+    status: { ...statusAfter, lastAutoSync: syncRecord },
     log: combinedLog,
   };
 }
@@ -258,7 +254,8 @@ export function autoSyncIfNeeded({ dataDirArg, force = false } = {}) {
 export function buildWindowsRestartHelperCjs({ reqPath, exePath, appDir, logPath, selfPath, nonce }) {
   return `'use strict';
 const fs = require('fs');
-const { execSync, spawn } = require('child_process');
+const path = require('path');
+const { execFileSync, spawn } = require('child_process');
 
 const REQ_PATH = ${JSON.stringify(reqPath)};
 const EXE_PATH = ${JSON.stringify(exePath)};
@@ -266,32 +263,52 @@ const APP_DIR = ${JSON.stringify(appDir)};
 const LOG_PATH = ${JSON.stringify(logPath)};
 const SELF_PATH = ${JSON.stringify(selfPath)};
 const NONCE = ${JSON.stringify(nonce)};
+const SYS_ROOT = process.env.SystemRoot || 'C:\\\\Windows';
+const TASKLIST_EXE = path.join(SYS_ROOT, 'System32', 'tasklist.exe');
+const TASKKILL_EXE = path.join(SYS_ROOT, 'System32', 'taskkill.exe');
+const PS_EXE = path.join(SYS_ROOT, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+const EXPLORER_EXE = path.join(SYS_ROOT, 'explorer.exe');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
+const HOME_DIR = ${JSON.stringify(os.homedir())};
+function redactPath(s) {
+  return HOME_DIR ? String(s || '').split(HOME_DIR).join('<HOME>') : String(s || '');
+}
 function writeLog(msg) {
   try {
     const now = new Date();
     const ts = now.toTimeString().slice(0, 8) + '.' + String(now.getMilliseconds()).padStart(3, '0');
-    fs.appendFileSync(LOG_PATH, '[' + ts + '] ' + msg + '\\n', 'utf8');
+    fs.appendFileSync(LOG_PATH, '[' + ts + '] ' + redactPath(msg) + '\\n', 'utf8');
   } catch {}
 }
 
 function countWinAntigravity() {
   try {
-    const out = execSync('tasklist /FI "IMAGENAME eq Antigravity.exe" /NH', { encoding: 'utf8', windowsHide: true });
+    const out = execFileSync(fs.existsSync(TASKLIST_EXE) ? TASKLIST_EXE : 'tasklist.exe', ['/FI', 'IMAGENAME eq Antigravity.exe', '/NH'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 4000,
+    });
     const matches = out.match(/Antigravity\\.exe/gi);
     return matches ? matches.length : 0;
-  } catch {
-    return 0;
-  }
+  } catch {}
+  try {
+    const out = execFileSync(fs.existsSync(PS_EXE) ? PS_EXE : 'powershell.exe', ['-NoProfile', '-Command', '@(Get-Process -Name Antigravity -ErrorAction SilentlyContinue).Count'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 5000,
+    });
+    const n = parseInt(String(out || '').trim(), 10);
+    if (!Number.isNaN(n)) return n;
+  } catch {}
+  return -1;
 }
 
 function launchCleanExe(useExplorer) {
   const cleanEnv = Object.assign({}, process.env);
   delete cleanEnv.ELECTRON_RUN_AS_NODE;
   if (useExplorer) {
-    const child = spawn('explorer.exe', [EXE_PATH], {
+    const child = spawn(fs.existsSync(EXPLORER_EXE) ? EXPLORER_EXE : 'explorer.exe', [EXE_PATH], {
       detached: true,
       stdio: 'ignore',
       env: cleanEnv,
@@ -320,7 +337,9 @@ function launchCleanExe(useExplorer) {
 
     await sleep(400);
     try {
-      fs.writeFileSync(REQ_PATH, JSON.stringify({ requestedAt: Date.now(), source: 'antigravity-cn', nonce: NONCE }), 'utf8');
+      const tmpReq = REQ_PATH + '.tmp.' + process.pid;
+      fs.writeFileSync(tmpReq, JSON.stringify({ requestedAt: Date.now(), source: 'antigravity-cn', nonce: NONCE }), 'utf8');
+      fs.renameSync(tmpReq, REQ_PATH);
       writeLog('Wrote restart-request.json');
     } catch (e) {
       writeLog('Write restart-request.json failed: ' + (e && e.message));
@@ -343,7 +362,7 @@ function launchCleanExe(useExplorer) {
       }
     } else {
       try { fs.unlinkSync(REQ_PATH); } catch {}
-      try { execSync('taskkill /IM Antigravity.exe', { stdio: 'ignore', windowsHide: true }); } catch {}
+      try { execFileSync(fs.existsSync(TASKKILL_EXE) ? TASKKILL_EXE : 'taskkill.exe', ['/IM', 'Antigravity.exe'], { stdio: 'ignore', windowsHide: true, timeout: 4000 }); } catch {}
       for (let i = 0; i < 5; i++) {
         if (countWinAntigravity() === 0) break;
         await sleep(500);
@@ -351,9 +370,9 @@ function launchCleanExe(useExplorer) {
     }
 
     const rem = countWinAntigravity();
-    if (rem > 0) {
-      writeLog('Forcing cleanup of ' + rem + ' Antigravity process(es)');
-      try { execSync('taskkill /F /IM Antigravity.exe', { stdio: 'ignore', windowsHide: true }); } catch {}
+    if (rem > 0 || rem === -1) {
+      writeLog('Forcing cleanup of Antigravity process(es), probe=' + rem);
+      try { execFileSync(fs.existsSync(TASKKILL_EXE) ? TASKKILL_EXE : 'taskkill.exe', ['/F', '/IM', 'Antigravity.exe'], { stdio: 'ignore', windowsHide: true, timeout: 4000 }); } catch {}
       for (let i = 0; i < 12; i++) {
         if (countWinAntigravity() === 0) break;
         await sleep(500);
@@ -399,6 +418,8 @@ function resolveWindowsNodeExe() {
   if (!/antigravity/i.test(path.basename(process.execPath))) {
     return process.execPath;
   }
+  const pfNode = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs', 'node.exe');
+  if (fs.existsSync(pfNode)) return pfNode;
   try {
     const out = execFileSync('where.exe', ['node'], { encoding: 'utf8', windowsHide: true, timeout: 3000 });
     const lines = String(out || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
@@ -417,13 +438,31 @@ export function scheduleRestart(dataDirArg) {
   if (process.platform === 'win32') {
     exePath = path.join(paths.appDir, 'Antigravity.exe');
   } else if (process.platform === 'darwin') {
-    exePath = '/Applications/Antigravity.app';
+    exePath = paths.appDir.endsWith('Contents') ? path.dirname(paths.appDir) : paths.appDir;
   } else {
     exePath = path.join(paths.appDir, 'antigravity');
   }
 
   if (!fs.existsSync(exePath)) {
     return { ok: false, output: `未找到客户端可执行文件: ${exePath}` };
+  }
+
+  const lockFile = path.join(paths.dataDir, 'restart.lock');
+  try {
+    if (fs.existsSync(lockFile)) {
+      const st = fs.statSync(lockFile);
+      if (Date.now() - st.mtimeMs < 30000) {
+        return { ok: false, output: '重启任务正在进行中，请勿重复点击。' };
+      }
+      fs.rmSync(lockFile, { force: true });
+    }
+    const fd = fs.openSync(lockFile, 'wx');
+    fs.writeFileSync(fd, String(Date.now()), 'utf8');
+    fs.closeSync(fd);
+  } catch (lockErr) {
+    if (lockErr && lockErr.code === 'EEXIST') {
+      return { ok: false, output: '重启任务正在进行中，请勿重复点击。' };
+    }
   }
 
   const reqPath = path.join(paths.dataDir, 'restart-request.json');
@@ -433,7 +472,7 @@ export function scheduleRestart(dataDirArg) {
     try { fs.unlinkSync(path.join(paths.dataDir, 'restart-helper.ps1')); } catch {}
 
     const nonce = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
-    const helperCjs = path.join(paths.dataDir, 'restart-helper.cjs');
+    const helperCjs = path.join(paths.dataDir, `restart-helper-${nonce}.cjs`);
     const logPath = path.join(paths.dataDir, 'restart.log');
     const cjsContent = buildWindowsRestartHelperCjs({
       reqPath,
@@ -449,101 +488,135 @@ export function scheduleRestart(dataDirArg) {
     const cleanEnv = Object.assign({}, process.env);
     delete cleanEnv.ELECTRON_RUN_AS_NODE;
 
+    let confirmed = false;
     if (nodeExe) {
-      const cmdLine = `"${nodeExe}" "${helperCjs}"`;
-      const psFull = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
-      const wmiCommand = `$si = New-CimInstance -ClassName Win32_ProcessStartup -Property @{ ShowWindow = [uint16]0 } -ClientOnly; $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${cmdLine.replace(/'/g, "''")}'; ProcessStartupInformation = $si }; if ($r.ReturnValue -ne 0) { exit 1 }`;
+      const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+      const psFull = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      const wmiCommand = '$cmdLine = \'"\' + $env:AGY_NODE_EXE + \'" "\' + $env:AGY_HELPER_CJS + \'"\'; $si = New-CimInstance -ClassName Win32_ProcessStartup -Property @{ ShowWindow = [uint16]0 } -ClientOnly; $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmdLine; ProcessStartupInformation = $si }; if ($r.ReturnValue -ne 0) { exit 1 }; Write-Output $r.ProcessId';
 
+      let wmiPid = 0;
+      let wmiSucceeded = false;
       try {
-        execFileSync(psFull, ['-NoProfile', '-Command', wmiCommand], {
-          stdio: 'ignore',
+        const out = execFileSync(fs.existsSync(psFull) ? psFull : 'powershell.exe', ['-NoProfile', '-Command', wmiCommand], {
+          env: { ...cleanEnv, AGY_NODE_EXE: nodeExe, AGY_HELPER_CJS: helperCjs },
+          encoding: 'utf8',
           windowsHide: true,
           timeout: 5000,
         });
+        wmiPid = parseInt(String(out || '').trim(), 10) || 0;
+        wmiSucceeded = true;
       } catch {}
 
-      let confirmed = false;
-      const syncSleepBuf = new Int32Array(new SharedArrayBuffer(4));
-      for (let i = 0; i < 25; i++) {
-        try {
-          if (fs.existsSync(logPath) && fs.readFileSync(logPath, 'utf8').includes(`NONCE=${nonce}`)) {
-            confirmed = true;
-            break;
-          }
-        } catch {}
-        Atomics.wait(syncSleepBuf, 0, 0, 100);
+      if (wmiSucceeded) {
+        const syncSleepBuf = new Int32Array(new SharedArrayBuffer(4));
+        for (let i = 0; i < 25; i++) {
+          try {
+            if (fs.existsSync(logPath) && fs.readFileSync(logPath, 'utf8').includes(`NONCE=${nonce}`)) {
+              confirmed = true;
+              break;
+            }
+          } catch {}
+          Atomics.wait(syncSleepBuf, 0, 0, 100);
+        }
       }
 
       if (!confirmed) {
-        const helper = spawn(nodeExe, [helperCjs], {
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: true,
-          env: cleanEnv,
-        });
-        helper.unref();
+        let wmiAlive = false;
+        if (wmiPid > 0) {
+          try {
+            process.kill(wmiPid, 0);
+            wmiAlive = true;
+          } catch {}
+        }
+        if (!wmiAlive) {
+          const helper = spawn(nodeExe, [helperCjs], {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true,
+            env: cleanEnv,
+          });
+          helper.unref();
+          confirmed = true;
+        }
       }
     } else {
-      const vbsPath = path.join(paths.dataDir, 'restart-helper.vbs');
-      const vbsSafeExe = exePath.replace(/"/g, '""');
+      if (/[\r\n"]/.test(exePath)) {
+        return { ok: false, output: `可执行路径包含非法字符，无法启动重启助手: ${exePath}` };
+      }
+      const vbsPath = path.join(paths.dataDir, `restart-helper-${nonce}.vbs`);
       const vbsContent = [
         'Set sh = CreateObject("WScript.Shell")',
+        'Set fso = CreateObject("Scripting.FileSystemObject")',
         'WScript.Sleep 600',
         'sh.Run "taskkill /F /IM Antigravity.exe", 0, True',
         'WScript.Sleep 1500',
-        `sh.Run """${vbsSafeExe}""", 1, False`,
+        `sh.Run """${exePath}""", 1, False`,
+        'On Error Resume Next',
+        'fso.DeleteFile WScript.ScriptFullName, True',
       ].join('\r\n');
-      fs.writeFileSync(vbsPath, vbsContent, 'utf8');
-      const vbsProc = spawn('wscript.exe', ['//B', '//Nologo', vbsPath], {
+      const utf16Buf = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(vbsContent, 'utf16le')]);
+      fs.writeFileSync(vbsPath, utf16Buf);
+      const wscriptExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe');
+      const vbsProc = spawn(fs.existsSync(wscriptExe) ? wscriptExe : 'wscript.exe', ['//B', '//Nologo', vbsPath], {
         detached: true,
         stdio: 'ignore',
         windowsHide: true,
         env: cleanEnv,
       });
       vbsProc.unref();
+      confirmed = true;
     }
 
     return {
       ok: true,
-      output: '已启动独立进程树重启守护（已确认就绪）：Antigravity 将彻底退出（含托盘）并在约 2-4 秒后自动弹出全新窗口...',
+      output: confirmed
+        ? '已启动独立进程树重启守护（已确认就绪）：Antigravity 将彻底退出（含托盘）并在约 2-4 秒后自动弹出全新窗口...'
+        : '已触发重启守护（未收到即时握手回执，若未自动重启请手动退出后重新打开客户端）。',
     };
   }
 
   try {
-    fs.writeFileSync(reqPath, JSON.stringify({ requestedAt: Date.now(), source: 'antigravity-cn' }), 'utf8');
+    writeJsonAtomic(reqPath, { requestedAt: Date.now(), source: 'antigravity-cn' }, null);
   } catch {}
 
   const restartScript = `
     const fs = require('fs');
-    const { execSync, spawn } = require('child_process');
+    const path = require('path');
+    const { execFileSync, spawn } = require('child_process');
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const reqPath = ${JSON.stringify(reqPath)};
     const exePath = ${JSON.stringify(exePath)};
+    const selfPid = process.pid;
     function spawnCleanApp(cmd, args) {
       const cleanEnv = Object.assign({}, process.env);
       delete cleanEnv.ELECTRON_RUN_AS_NODE;
       const child = spawn(cmd, args, { detached: true, stdio: 'ignore', env: cleanEnv });
       child.unref();
     }
-    function isMacRunning() {
+    function listTargetPids() {
+      const procName = process.platform === 'darwin' ? path.basename(exePath, '.app') : path.basename(exePath);
+      const pids = new Set();
       try {
-        execSync('pgrep -x Antigravity', { stdio: 'ignore' });
-        return true;
-      } catch {
-        return false;
+        const out = execFileSync('pgrep', ['-f', exePath], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+        for (const line of String(out || '').split(/\\r?\\n/)) {
+          const p = parseInt(line.trim(), 10);
+          if (p > 0 && p !== selfPid) pids.add(p);
+        }
+      } catch {}
+      if (pids.size === 0) {
+        try {
+          const out = execFileSync('pgrep', ['-x', procName], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+          for (const line of String(out || '').split(/\\r?\\n/)) {
+            const p = parseInt(line.trim(), 10);
+            if (p > 0 && p !== selfPid) pids.add(p);
+          }
+        } catch {}
       }
+      return Array.from(pids);
     }
-    function isLinuxRunning() {
-      try {
-        execSync('pgrep -x antigravity', { stdio: 'ignore' });
-        return true;
-      } catch {
-        return false;
-      }
-    }
+    const isRunning = () => listTargetPids().length > 0;
     (async () => {
       await sleep(1400);
-      const isRunning = () => (process.platform === 'darwin' ? isMacRunning() : isLinuxRunning());
       const consumedByHost = !fs.existsSync(reqPath);
       if (consumedByHost) {
         for (let i = 0; i < 10; i++) {
@@ -556,9 +629,12 @@ export function scheduleRestart(dataDirArg) {
 
       if (isRunning()) {
         if (process.platform === 'darwin') {
-          try { execSync("osascript -e 'quit app \\"Antigravity\\"'", { stdio: 'ignore' }); } catch {}
+          const osaExe = exePath.replace(/\\\\/g, '\\\\\\\\').replace(/"/g, '\\\\"');
+          try { execFileSync('osascript', ['-e', 'tell application "' + osaExe + '" to quit'], { stdio: 'ignore' }); } catch {}
         } else {
-          try { execSync('pkill -x antigravity', { stdio: 'ignore' }); } catch {}
+          for (const pid of listTargetPids()) {
+            try { process.kill(pid, 'SIGTERM'); } catch {}
+          }
         }
         for (let i = 0; i < 6; i++) {
           if (!isRunning()) break;
@@ -567,10 +643,8 @@ export function scheduleRestart(dataDirArg) {
       }
 
       if (isRunning()) {
-        if (process.platform === 'darwin') {
-          try { execSync('killall Antigravity', { stdio: 'ignore' }); } catch {}
-        } else {
-          try { execSync('pkill -9 -x antigravity', { stdio: 'ignore' }); } catch {}
+        for (const pid of listTargetPids()) {
+          try { process.kill(pid, 'SIGKILL'); } catch {}
         }
         for (let i = 0; i < 10; i++) {
           if (!isRunning()) break;
@@ -579,13 +653,13 @@ export function scheduleRestart(dataDirArg) {
       }
 
       await sleep(1000);
-      if (process.platform === 'darwin') spawnCleanApp('open', ['-a', 'Antigravity']);
+      if (process.platform === 'darwin') spawnCleanApp('open', ['-a', exePath]);
       else spawnCleanApp(exePath, []);
     })();
   `;
 
   const helperEnv = Object.assign({}, process.env);
-  if (/antigravity/i.test(path.basename(process.execPath))) {
+  if (process.versions?.electron || /antigravity/i.test(path.basename(process.execPath))) {
     helperEnv.ELECTRON_RUN_AS_NODE = '1';
   }
   const helper = spawn(process.execPath, ['-e', restartScript], {

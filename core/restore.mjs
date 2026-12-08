@@ -1,8 +1,15 @@
 import fs from 'fs';
 import path from 'path';
-import { pathToFileURL } from 'url';
 import * as asar from './asar-lite.mjs';
-import { resolvePaths } from './paths.mjs';
+import {
+  resolvePaths,
+  isAsarPristine as checkAsarPristine,
+  replaceFileAtomic,
+  readJsonSafe,
+  writeJsonAtomic,
+  withFileLock,
+  isMainModule,
+} from './paths.mjs';
 import {
   INJECTION_START,
   INJECTION_END,
@@ -12,13 +19,7 @@ import {
 } from './inject.mjs';
 
 function isAsarPristine(asarPath) {
-  try {
-    asar.uncacheAll();
-    const buf = asar.extractFile(asarPath, 'dist/preload.js');
-    return !buf.toString('utf8').includes(INJECTION_START);
-  } catch {
-    return false;
-  }
+  return checkAsarPristine(asarPath, asar);
 }
 
 export function canRestoreFromBackup(paths) {
@@ -27,8 +28,8 @@ export function canRestoreFromBackup(paths) {
   if (stat.size <= 1_000_000) return { ok: false, reason: 'backup_too_small' };
   if (!isAsarPristine(paths.backupFile)) return { ok: false, reason: 'backup_not_pristine' };
 
-  const currentVer = readAsarPackageVersion(paths.asarFile);
-  const backupVer = readAsarPackageVersion(paths.backupFile);
+  const currentVer = readAsarPackageVersion(paths.asarFile, asar);
+  const backupVer = readAsarPackageVersion(paths.backupFile, asar);
   if (currentVer && backupVer && currentVer !== backupVer) {
     return {
       ok: false,
@@ -37,21 +38,32 @@ export function canRestoreFromBackup(paths) {
   }
 
   if (fs.existsSync(paths.backupMetaFile)) {
+    const meta = readJsonSafe(paths.backupMetaFile, null, { expectType: 'object' });
+    if (!meta || typeof meta.originalSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(meta.originalSha256)) {
+      return { ok: false, reason: 'corrupted_backup_meta' };
+    }
+    if (typeof meta.size === 'number' && meta.size !== stat.size) {
+      return { ok: false, reason: 'size_mismatch' };
+    }
+    const actualHash = computeFileSha256(paths.backupFile);
+    if (actualHash !== meta.originalSha256) {
+      return { ok: false, reason: 'sha256_mismatch' };
+    }
+    if (meta.appVersion && currentVer && meta.appVersion !== currentVer) {
+      return {
+        ok: false,
+        reason: `meta_version_mismatch (current=${currentVer}, meta=${meta.appVersion})`,
+      };
+    }
+  } else {
     try {
-      const meta = JSON.parse(fs.readFileSync(paths.backupMetaFile, 'utf8'));
-      if (meta?.originalSha256) {
-        const actualHash = computeFileSha256(paths.backupFile);
-        if (actualHash !== meta.originalSha256) {
-          return { ok: false, reason: 'sha256_mismatch' };
-        }
+      const integrity = asar.verifyAsarIntegrity(paths.backupFile);
+      if (!integrity.ok) {
+        return { ok: false, reason: `integrity_${integrity.reason || 'failed'}` };
       }
-      if (meta?.appVersion && currentVer && meta.appVersion !== currentVer) {
-        return {
-          ok: false,
-          reason: `meta_version_mismatch (current=${currentVer}, meta=${meta.appVersion})`,
-        };
-      }
-    } catch {}
+    } catch {
+      return { ok: false, reason: 'integrity_check_error' };
+    }
   }
 
   return { ok: true, size: stat.size, version: backupVer || currentVer };
@@ -59,54 +71,43 @@ export function canRestoreFromBackup(paths) {
 
 export async function restoreEnglish(dataDirArg) {
   const paths = resolvePaths(dataDirArg);
+  return withFileLock(path.join(paths.dataDir, 'inject.lock'), async () => {
+    console.log('========================================================');
+    console.log('       Antigravity 官方纯净英文版一键还原程序');
+    console.log('========================================================\n');
 
-  console.log('========================================================');
-  console.log('       Antigravity 官方纯净英文版一键还原程序');
-  console.log('========================================================\n');
+    let restored = false;
 
-  let restored = false;
-
-  if (fs.existsSync(paths.asarFile) && isAsarPristine(paths.asarFile)) {
-    console.log('[1/2] 检测到当前 app.asar 已经是官方纯净英文版，无需覆写还原（已跳过旧备份防降级）。');
-    if (fs.existsSync(paths.backupFile)) {
-      try { fs.rmSync(paths.backupFile, { force: true }); } catch {}
+    if (fs.existsSync(paths.asarFile) && isAsarPristine(paths.asarFile)) {
+      console.log('[1/2] 检测到当前 app.asar 已经是官方纯净英文版，无需覆写还原（已跳过旧备份防降级）。');
+      if (fs.existsSync(paths.backupFile)) {
+        try { fs.rmSync(paths.backupFile, { force: true }); } catch {}
+      }
+      if (fs.existsSync(paths.backupMetaFile)) {
+        try { fs.rmSync(paths.backupMetaFile, { force: true }); } catch {}
+      }
+      restored = true;
     }
-    if (fs.existsSync(paths.backupMetaFile)) {
-      try { fs.rmSync(paths.backupMetaFile, { force: true }); } catch {}
-    }
-    restored = true;
-  }
 
-  if (!restored && fs.existsSync(paths.backupFile)) {
-    try {
+    if (!restored && fs.existsSync(paths.backupFile)) {
       const check = canRestoreFromBackup(paths);
       if (check.ok) {
         console.log(`[1/2] 找到版本校验通过的官方纯净备份: ${paths.backupFile}`);
         console.log(`      备份大小: ${(check.size / (1024 * 1024)).toFixed(2)} MB`);
         const tmpRestore = `${paths.asarFile}.restore.tmp.${process.pid}`;
-        asar.uncacheAll();
-        fs.copyFileSync(paths.backupFile, tmpRestore);
         try {
-          fs.renameSync(tmpRestore, paths.asarFile);
-        } catch (renameErr) {
-          if (renameErr && (renameErr.code === 'EBUSY' || renameErr.code === 'EPERM')) {
-            fs.copyFileSync(tmpRestore, paths.asarFile);
-            try { fs.rmSync(tmpRestore, { force: true }); } catch {}
-          } else {
-            try { fs.rmSync(tmpRestore, { force: true }); } catch {}
-            throw renameErr;
-          }
+          fs.copyFileSync(paths.backupFile, tmpRestore);
+          replaceFileAtomic(tmpRestore, paths.asarFile, { allowLockedCopyFallback: process.platform === 'win32' });
+          console.log('      ✓ 已原子覆盖恢复为官方原版 app.asar！');
+          restored = true;
+        } catch (err) {
+          try { if (fs.existsSync(tmpRestore)) fs.rmSync(tmpRestore, { force: true }); } catch {}
+          throw err;
         }
-        asar.uncacheAll();
-        console.log('      ✓ 已原子覆盖恢复为官方原版 app.asar！');
-        restored = true;
       } else {
         console.warn(`[1/2] 跳过备份还原 (${check.reason})，改用流式逆向剔除还原...`);
       }
-    } catch (err) {
-      console.warn(`读取或恢复备份 ${paths.backupFile} 失败:`, err.message);
     }
-  }
 
   if (!restored) {
     console.log('[1/2] 未发现可用官方备份，正在流式逆向剔除全部汉化注入代码...');
@@ -181,35 +182,28 @@ export async function restoreEnglish(dataDirArg) {
       }
 
       asar.patchAsarFiles(paths.asarFile, updates, tmpAsar);
-      asar.uncacheAll();
-      try {
-        fs.renameSync(tmpAsar, paths.asarFile);
-      } catch (renameErr) {
-        if (renameErr && (renameErr.code === 'EBUSY' || renameErr.code === 'EPERM')) {
-          fs.copyFileSync(tmpAsar, paths.asarFile);
-        } else {
-          throw renameErr;
-        }
+      const tmpStat = fs.statSync(tmpAsar);
+      if (tmpStat.size < 1_000_000) {
+        throw new Error(`逆向还原产物异常偏小 (${tmpStat.size} bytes)，已中止替换。`);
       }
+      const integrity = asar.verifyAsarIntegrity(tmpAsar, Object.keys(updates));
+      if (!integrity.ok) {
+        throw new Error(`逆向还原产物完整性校验失败 (${integrity.failed}: ${integrity.reason})，已中止替换。`);
+      }
+      replaceFileAtomic(tmpAsar, paths.asarFile, { allowLockedCopyFallback: process.platform === 'win32' });
       console.log('      ✓ 逆向还原原子打包完成！');
       restored = true;
     } finally {
-      asar.uncacheAll();
       if (fs.existsSync(tmpAsar)) {
         try { fs.rmSync(tmpAsar, { force: true }); } catch {}
       }
     }
   }
 
-  let prevState = {};
-  try {
-    if (fs.existsSync(paths.stateFile)) {
-      prevState = JSON.parse(fs.readFileSync(paths.stateFile, 'utf8'));
-    }
-  } catch {}
+  const prevState = readJsonSafe(paths.stateFile, {}, { backupCorrupt: true, expectType: 'object' });
   delete prevState.stampedVersion;
   delete prevState.stampedAt;
-  fs.writeFileSync(paths.stateFile, JSON.stringify(prevState, null, 2), 'utf8');
+  writeJsonAtomic(paths.stateFile, prevState);
   console.log('[2/2] ✓ 已清除自动汉化标记状态');
 
   console.log('\n========================================================');
@@ -221,9 +215,10 @@ export async function restoreEnglish(dataDirArg) {
   }
   console.log('========================================================\n');
   return restored;
+  });
 }
 
-if (process.argv[1] && path.basename(process.argv[1]) === 'restore.mjs' && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (isMainModule(import.meta.url)) {
   restoreEnglish().catch((err) => {
     console.error('❌ 还原失败:', err);
     process.exit(1);

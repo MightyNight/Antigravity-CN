@@ -1,128 +1,83 @@
 import fs from 'fs';
-import os from 'os';
+import vm from 'vm';
 import path from 'path';
-import crypto from 'crypto';
-import { execFileSync } from 'child_process';
-import { pathToFileURL } from 'url';
 import * as asar from './asar-lite.mjs';
-import { resolvePaths, readAppVersion, INJECTION_START, INJECTION_END } from './paths.mjs';
+import {
+  resolvePaths,
+  readAppVersion,
+  INJECTION_START,
+  INJECTION_END,
+  readJsonSafe,
+  writeJsonAtomic,
+  replaceFileAtomic,
+  withFileLock,
+  isAsarPristine,
+  computeFileSha256,
+  readAsarPackageVersion as readAsarPkgVer,
+  isMainModule,
+} from './paths.mjs';
 import { isNonTranslatableProperNoun } from './proper-nouns.mjs';
-import { loadCoreDictionary } from './dict-loader.mjs';
+import { loadCoreDictionary, sanitizeDictionary, sanitizeSkillPrefixes } from './dict-loader.mjs';
+import { canRestoreFromBackup } from './restore.mjs';
 
-export { INJECTION_START, INJECTION_END };
+export { INJECTION_START, INJECTION_END, computeFileSha256 };
 
-export function resolveUnpackGlob(unpackedDir) {
-  if (!fs.existsSync(unpackedDir)) return undefined;
-  const patterns = [];
-  const entries = fs.readdirSync(unpackedDir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    if (entry.name === 'node_modules') {
-      const nmPath = path.join(unpackedDir, 'node_modules');
-      const pkgs = fs.readdirSync(nmPath, { withFileTypes: true });
-      for (const pkg of pkgs) {
-        if (!pkg.isDirectory()) continue;
-        if (pkg.name.startsWith('@')) {
-          const scoped = fs.readdirSync(path.join(nmPath, pkg.name), { withFileTypes: true });
-          for (const sp of scoped) {
-            if (sp.isDirectory()) {
-              patterns.push(`**/node_modules/${pkg.name}/${sp.name}/**`);
-            }
-          }
-        } else {
-          patterns.push(`**/node_modules/${pkg.name}/**`);
-        }
-      }
-    } else {
-      patterns.push(`**/${entry.name}/**`);
-    }
-  }
-  if (patterns.length === 0) return '**/node_modules/chrome-devtools-mcp/**';
-  if (patterns.length === 1) return patterns[0];
-  return `{${patterns.join(',')}}`;
+export function readAsarPackageVersion(asarPath, asarMod = asar) {
+  return readAsarPkgVer(asarPath, asarMod);
 }
 
-export function buildInjectionCode(coreDir = resolvePaths().coreDir, dataDir = resolvePaths().dataDir) {
+export function buildInjectionCode(
+  coreDir = resolvePaths().coreDir,
+  dataDir = resolvePaths().dataDir,
+  pluginRoot = resolvePaths().pluginRoot
+) {
   const enginePath = path.join(coreDir, 'runtime-engine.js');
-  const dictPath = path.join(coreDir, 'dictionary.json');
   const skillsPath = path.join(coreDir, 'skill-prefixes.json');
   const userDictPath = path.join(dataDir, 'user-dictionary.json');
   const userSkillsPath = path.join(dataDir, 'user-skill-prefixes.json');
   const cfgPath = path.join(dataDir, 'config.json');
 
-  let showQuotaWidget = false;
-  let showTokenWidget = true;
-  let enableTranslation = true;
-  let collectMissedUi = true;
-  try {
-    if (fs.existsSync(cfgPath)) {
-      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-      showQuotaWidget = Boolean(cfg.showQuotaWidget);
-      if (typeof cfg.showTokenWidget === 'boolean') showTokenWidget = cfg.showTokenWidget;
-      if (typeof cfg.enableTranslation === 'boolean') enableTranslation = cfg.enableTranslation;
-      if (typeof cfg.collectMissedUi === 'boolean') collectMissedUi = cfg.collectMissedUi;
-    }
-  } catch {}
+  const cfg = readJsonSafe(cfgPath, {}, { expectType: 'object' });
+  const showQuotaWidget = Boolean(cfg.showQuotaWidget);
+  const showTokenWidget = typeof cfg.showTokenWidget === 'boolean' ? cfg.showTokenWidget : true;
+  const enableTranslation = typeof cfg.enableTranslation === 'boolean' ? cfg.enableTranslation : true;
+  const collectMissedUi = typeof cfg.collectMissedUi === 'boolean' ? cfg.collectMissedUi : true;
 
   const coreDict = loadCoreDictionary(coreDir);
-  let userDict = {};
-  try {
-    if (fs.existsSync(userDictPath)) {
-      const parsed = JSON.parse(fs.readFileSync(userDictPath, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        for (const [k, v] of Object.entries(parsed)) {
-          if (!isNonTranslatableProperNoun(k)) userDict[k] = v;
-        }
-      }
-    }
-  } catch {}
-  const mergedDict = { ...userDict, ...coreDict };
+  const rawUserDict = readJsonSafe(userDictPath, {}, { backupCorrupt: true, expectType: 'object' });
+  const userDict = Object.create(null);
+  const cleanUserDict = sanitizeDictionary(rawUserDict);
+  for (const [k, v] of Object.entries(cleanUserDict)) {
+    if (!isNonTranslatableProperNoun(k)) userDict[k] = v;
+  }
+  const mergedDict = Object.assign(Object.create(null), userDict, coreDict);
 
-  const coreSkills = JSON.parse(fs.readFileSync(skillsPath, 'utf8'));
-  let userSkills = [];
-  try {
-    if (fs.existsSync(userSkillsPath)) {
-      const parsed = JSON.parse(fs.readFileSync(userSkillsPath, 'utf8'));
-      if (Array.isArray(parsed)) userSkills = parsed;
-    }
-  } catch {}
+  const coreSkills = sanitizeSkillPrefixes(readJsonSafe(skillsPath, [], { expectType: 'array' }));
+  const userSkills = sanitizeSkillPrefixes(readJsonSafe(userSkillsPath, [], { backupCorrupt: true, expectType: 'array' }));
   const seenPrefixes = new Set(coreSkills.map((s) => s.prefix));
   const mergedSkills = [...coreSkills];
   for (const s of userSkills) {
-    if (s && s.prefix && s.chinese && !seenPrefixes.has(s.prefix)) {
+    if (!seenPrefixes.has(s.prefix)) {
       seenPrefixes.add(s.prefix);
       mergedSkills.push(s);
     }
   }
 
   let code = fs.readFileSync(enginePath, 'utf8');
-  const dictJson = JSON.stringify(mergedDict);
-  const skillsJson = JSON.stringify(mergedSkills);
+  const properNounsSrc = fs.readFileSync(path.join(coreDir, 'proper-nouns.mjs'), 'utf8').replace(/\bexport\s+/g, '');
+  const dictJson = JSON.stringify(mergedDict).replace(/\//g, '\\u002f');
+  const skillsJson = JSON.stringify(mergedSkills).replace(/\//g, '\\u002f');
+  const defaultDataDirJson = JSON.stringify(dataDir).replace(/\//g, '\\u002f');
 
+  code = code.replace('/*__PROPER_NOUNS_CODE__*/function isNonTranslatableProperNoun() { return false; }', () => properNounsSrc);
   code = code.replace('/*__DICT_JSON__*/{}', () => dictJson);
   code = code.replace('/*__SKILL_PREFIXES_JSON__*/[]', () => skillsJson);
+  code = code.replace('/*__DEFAULT_DATA_DIR__*/\'\'', () => defaultDataDirJson);
   code = code.replace('/*__SHOW_QUOTA_WIDGET__*/false', () => String(showQuotaWidget));
   code = code.replace('/*__SHOW_TOKEN_WIDGET__*/true', () => String(showTokenWidget));
   code = code.replace('/*__ENABLE_TRANSLATION__*/true', () => String(enableTranslation));
   code = code.replace('/*__COLLECT_MISSED_UI__*/true', () => String(collectMissedUi));
   return code;
-}
-
-export function computeFileSha256(filePath) {
-  const hash = crypto.createHash('sha256');
-  hash.update(fs.readFileSync(filePath));
-  return hash.digest('hex');
-}
-
-export function readAsarPackageVersion(asarPath) {
-  try {
-    if (!fs.existsSync(asarPath)) return '';
-    asar.uncacheAll();
-    const pkg = JSON.parse(asar.extractFile(asarPath, 'package.json').toString('utf8'));
-    return pkg?.version ? String(pkg.version).trim() : '';
-  } catch {
-    return '';
-  }
 }
 
 function checkPendingUpdate(appDir) {
@@ -145,7 +100,7 @@ function checkPendingUpdate(appDir) {
   }
 }
 
-function checkMacOsAsarFuse(appDir) {
+function checkMacOsAsarFuse(appDir, forceOfficial = false) {
   if (process.platform !== 'darwin') return;
   const fwPath = path.join(appDir, 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework');
   if (!fs.existsSync(fwPath)) return;
@@ -154,14 +109,20 @@ function checkMacOsAsarFuse(appDir) {
     const sentinel = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX');
     const idx = buf.indexOf(sentinel);
     if (idx !== -1) {
-      // Electron Fuse v1: sentinel + 1(version) + 1(count) + flags; index 6 = EnableEmbeddedAsarIntegrityValidation
       const offset = idx + sentinel.length + 2 + 6;
       if (offset < buf.length && buf[offset] === 0x31) {
-        console.warn('⚠️  [macOS Fuse 提醒] 检测到 Electron Framework 启用了 ASAR 完整性校验 (EnableEmbeddedAsarIntegrityValidation)。');
-        console.warn('    请勿直接对官方主程序执行 codesign --force --deep --sign -，以免破坏 Google 公证签名导致自动更新失败。');
+        if (!forceOfficial && !process.argv.includes('--force-official')) {
+          throw new Error(
+            '检测到 macOS 官方客户端启用了 Electron ASAR 完整性校验 Fuse (EnableEmbeddedAsarIntegrityValidation)。' +
+            '直接覆盖 app.asar 会导致签名失效或启动崩溃，请改用双轨模式: node core/macos-dual-track.mjs --launch-signed 或 --clone-app（强制注入可追加 --force-official）。'
+          );
+        }
+        console.warn('⚠️  [macOS 警告] 正在使用 --force-official 强行注入已启用 ASAR Fuse 的官方客户端。');
       }
     }
-  } catch {}
+  } catch (err) {
+    if (err && /EnableEmbeddedAsarIntegrityValidation/.test(err.message)) throw err;
+  }
 }
 
 export const NATIVE_PATCH_TABLES = {
@@ -214,23 +175,6 @@ export const NATIVE_PATCH_TABLES = {
   },
 };
 
-function replaceInFile(filePath, replacements) {
-  if (!fs.existsSync(filePath)) return false;
-  let content = fs.readFileSync(filePath, 'utf8');
-  let modified = false;
-  for (const [search, replace] of Object.entries(replacements)) {
-    if (content.includes(search)) {
-      content = content.split(search).join(replace);
-      modified = true;
-    }
-  }
-  if (modified) {
-    fs.writeFileSync(filePath, content, 'utf8');
-    console.log(`      ✓ 已汉化原生文件: ${path.basename(filePath)}`);
-  }
-  return modified;
-}
-
 const MENU_HELPER = `// --- Antigravity Menu I18n ---
 const _menuI18n = {
     'File': '文件', 'Edit': '编辑', 'View': '视图', 'Window': '窗口', 'Help': '帮助',
@@ -262,7 +206,8 @@ const HOST_BRIDGE_END = '// --- End I18n Host Bridge ---';
 const UPDATER_BRIDGE_START = '// --- Antigravity Updater Bridge ---';
 const UPDATER_BRIDGE_END = '// --- End Updater Bridge ---';
 
-function buildHostBridge(pluginRootPath) {
+function buildHostBridge(pluginRootPath, dataDirPath) {
+  const defaultDataLit = JSON.stringify(dataDirPath || '').replace(/\//g, '\\u002f');
   return `${HOST_BRIDGE_START}
 (function() {
     if (globalThis.__agyCnHostBridgeRegistered) return;
@@ -277,19 +222,59 @@ function buildHostBridge(pluginRootPath) {
         var MenuMod = electronMod && electronMod.Menu;
         var MenuItemMod = electronMod && electronMod.MenuItem;
         var TrayMod = electronMod && electronMod.Tray;
-        var dialogMod = electronMod && electronMod.dialog;
+        var BrowserWindowMod = electronMod && electronMod.BrowserWindow;
 
+        var DEFAULT_DATA_DIR = ${defaultDataLit};
         function getDataDir() {
+            if (process && process.env && process.env.ANTIGRAVITY_I18N_DATA_DIR) {
+                return process.env.ANTIGRAVITY_I18N_DATA_DIR;
+            }
+            if (DEFAULT_DATA_DIR) return DEFAULT_DATA_DIR;
             var home = (process && process.env && (process.env.USERPROFILE || process.env.HOME)) || osMod.homedir();
             return pathMod.join(home, '.gemini', 'config', 'plugins', 'Antigravity-CN', '.data');
         }
-        function readCfgSafe() {
+        var cachedCfg = null;
+        function readCfgFresh() {
             try {
                 var cfgPath = pathMod.join(getDataDir(), 'config.json');
-                if (fsMod.existsSync(cfgPath)) return JSON.parse(fsMod.readFileSync(cfgPath, 'utf8')) || {};
+                if (fsMod.existsSync(cfgPath)) {
+                    var parsed = JSON.parse(fsMod.readFileSync(cfgPath, 'utf8'));
+                    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+                }
             } catch (e) {}
             return {};
         }
+        function readCfgSafe() {
+            if (cachedCfg === null) cachedCfg = readCfgFresh();
+            return cachedCfg;
+        }
+        function broadcastCfgChange() {
+            cachedCfg = readCfgFresh();
+            try {
+                if (BrowserWindowMod && typeof BrowserWindowMod.getAllWindows === 'function') {
+                    var wins = BrowserWindowMod.getAllWindows();
+                    for (var i = 0; i < wins.length; i++) {
+                        var w = wins[i];
+                        if (w && !w.isDestroyed() && w.webContents) {
+                            w.webContents.send('agy-cn:config-changed', cachedCfg);
+                        }
+                    }
+                }
+            } catch (e) {}
+        }
+        try {
+            var dataDirInit = getDataDir();
+            if (fsMod.existsSync(dataDirInit)) {
+                var watchTimer = null;
+                var watcher = fsMod.watch(dataDirInit, function(_ev, fname) {
+                    if (!fname || fname === 'config.json') {
+                        if (watchTimer) clearTimeout(watchTimer);
+                        watchTimer = setTimeout(broadcastCfgChange, 80);
+                    }
+                });
+                if (watcher && typeof watcher.unref === 'function') watcher.unref();
+            }
+        } catch (e) {}
         function isCnEnabled() {
             var c = readCfgSafe();
             return c.enableTranslation !== false;
@@ -319,7 +304,9 @@ function buildHostBridge(pluginRootPath) {
                         var s = typeof items[i] === 'string' ? items[i].trim() : '';
                         if (s && s.length >= 2 && s.length <= 120) merged.add(s);
                     }
-                    fsMod.writeFileSync(missedPath, JSON.stringify(Array.from(merged), null, 2), 'utf8');
+                    var tmpMissed = missedPath + '.tmp.' + process.pid + '.' + Date.now();
+                    fsMod.writeFileSync(tmpMissed, JSON.stringify(Array.from(merged), null, 2), 'utf8');
+                    fsMod.renameSync(tmpMissed, missedPath);
                 } catch (e) {}
             });
         }
@@ -349,9 +336,19 @@ function buildHostBridge(pluginRootPath) {
             if (_shadowMenuDict[clean]) return _shadowMenuDict[clean];
             return lbl;
         }
+        function hasTranslatableMenu(menu) {
+            if (!menu || !Array.isArray(menu.items)) return false;
+            for (var i = 0; i < menu.items.length; i++) {
+                var it = menu.items[i];
+                if (it.label && trMenuLabel(it.label) !== it.label) return true;
+                if (it.submenu && hasTranslatableMenu(it.submenu)) return true;
+            }
+            return false;
+        }
         function cloneShadowMenu(menu) {
             if (!menu || !Array.isArray(menu.items) || !MenuMod || !MenuItemMod) return menu;
             if (menu.__agyCnShadow || menu.__agyCnTranslated) return menu;
+            if (!hasTranslatableMenu(menu)) return menu;
             var shadow = new MenuMod();
             shadow.__agyCnShadow = true;
             for (var i = 0; i < menu.items.length; i++) {
@@ -363,9 +360,16 @@ function buildHostBridge(pluginRootPath) {
                 if (orig.visible !== undefined) opts.visible = orig.visible;
                 if (orig.checked !== undefined) opts.checked = orig.checked;
                 if (orig.accelerator !== undefined) opts.accelerator = orig.accelerator;
+                if (orig.registerAccelerator !== undefined) opts.registerAccelerator = orig.registerAccelerator;
+                if (orig.acceleratorWorksWhenHidden !== undefined) opts.acceleratorWorksWhenHidden = orig.acceleratorWorksWhenHidden;
+                if (orig.icon !== undefined) opts.icon = orig.icon;
                 if (orig.sublabel !== undefined) opts.sublabel = orig.sublabel;
                 if (orig.toolTip !== undefined) opts.toolTip = orig.toolTip;
                 if (orig.id !== undefined) opts.id = orig.id;
+                if (orig.before !== undefined) opts.before = orig.before;
+                if (orig.after !== undefined) opts.after = orig.after;
+                if (orig.beforeGroupContaining !== undefined) opts.beforeGroupContaining = orig.beforeGroupContaining;
+                if (orig.afterGroupContaining !== undefined) opts.afterGroupContaining = orig.afterGroupContaining;
                 if (orig.label) opts.label = trMenuLabel(orig.label);
                 if (orig.submenu) opts.submenu = cloneShadowMenu(orig.submenu);
                 if (typeof orig.click === 'function' && !orig.role) {
@@ -426,9 +430,11 @@ function buildHostBridge(pluginRootPath) {
         }
         if (appMod && typeof appMod.on === 'function' && !globalThis.__agyCnSwarmHooked) {
             globalThis.__agyCnSwarmHooked = true;
+            var injectedFrameKeys = new Set();
             appMod.on('web-contents-created', function(_ev, wc) {
                 try {
                     if (!wc || typeof wc.on !== 'function') return;
+                    var wcId = wc.id || 0;
                     wc.on('did-frame-finish-load', function() {
                         try {
                             if (!isCnEnabled()) return;
@@ -440,11 +446,20 @@ function buildHostBridge(pluginRootPath) {
                                 var f = mf.framesInSubtree[i];
                                 if (!f || f === mf) continue;
                                 var u = String(f.url || '');
+                                var fid = wcId + ':' + String(f.routingId || f.frameTreeNodeId || u);
+                                if (injectedFrameKeys.has(fid)) continue;
                                 if (u.indexOf('plugin://') === 0 && u.indexOf('antigravity-cn') === -1 && typeof f.executeJavaScript === 'function') {
-                                    f.executeJavaScript(code).catch(function() {});
+                                    injectedFrameKeys.add(fid);
+                                    f.executeJavaScript(code).catch(function() { injectedFrameKeys.delete(fid); });
                                 }
                             }
                         } catch (e) {}
+                    });
+                    wc.on('destroyed', function() {
+                        var prefix = wcId + ':';
+                        injectedFrameKeys.forEach(function(k) {
+                            if (k.indexOf(prefix) === 0) injectedFrameKeys.delete(k);
+                        });
                     });
                 } catch (e) {}
             });
@@ -460,7 +475,7 @@ function buildHostBridge(pluginRootPath) {
                     try { fsMod.unlinkSync(reqPath); } catch (e) {}
                     var req = {};
                     try { req = JSON.parse(raw || '{}'); } catch (e) {}
-                    if (req && req.requestedAt && (Date.now() - Number(req.requestedAt) > 30000)) return;
+                    if (!req || typeof req.requestedAt !== 'number' || Math.abs(Date.now() - req.requestedAt) > 30000) return;
                     if (typeof appMod.quit === 'function') appMod.quit();
                     setTimeout(function() {
                         try { if (typeof appMod.exit === 'function') appMod.exit(0); } catch (e) {}
@@ -485,7 +500,19 @@ function applyTextMap(content, replacements) {
   return { content: out, modified };
 }
 
-function patchNativeFilesMemory(extractFn, pluginRootPath) {
+function detectAsarEntrypoints(asarPath) {
+  let preloadRel = 'dist/preload.js';
+  try {
+    const files = asar.listFiles(asarPath);
+    if (!files.includes('dist/preload.js')) {
+      const found = files.find((f) => /(?:^|\/)preload\.m?js$/i.test(f));
+      if (found) preloadRel = found;
+    }
+  } catch {}
+  return { preloadRel };
+}
+
+function patchNativeFilesMemory(extractFn, pluginRootPath, dataDirPath) {
   const updates = {};
 
   const readAsarText = (rel) => {
@@ -504,7 +531,8 @@ function patchNativeFilesMemory(extractFn, pluginRootPath) {
       const idx = menuJs.indexOf('\nconst _menuI18n = {');
       if (idx !== -1) menuJs = menuJs.slice(0, idx).trimEnd();
     }
-    if (!menuJs.includes('applyMenuTranslations(menu);')) {
+    let menuHooked = menuJs.includes('applyMenuTranslations(menu);');
+    if (!menuHooked && menuJs.includes('electron_1.Menu.setApplicationMenu(menu);')) {
       menuJs = menuJs.replace(
         /item\.label === submenuLabel/g,
         'item.label === submenuLabel || (submenuLabel === "File" && item.label === "文件") || (submenuLabel === "Help" && item.label === "帮助")'
@@ -513,8 +541,9 @@ function patchNativeFilesMemory(extractFn, pluginRootPath) {
         /electron_1\.Menu\.setApplicationMenu\(menu\);/g,
         'applyMenuTranslations(menu); electron_1.Menu.setApplicationMenu(menu);'
       );
+      menuHooked = true;
     }
-    menuJs = applyTextMap(menuJs + '\n' + MENU_HELPER + '\n', NATIVE_PATCH_TABLES['menu.js']).content;
+    menuJs = applyTextMap(menuHooked ? (menuJs + '\n' + MENU_HELPER + '\n') : menuJs, NATIVE_PATCH_TABLES['menu.js']).content;
     updates['dist/menu.js'] = menuJs;
     console.log('      ✓ 已更新原生顶部菜单汉化逻辑: menu.js');
   }
@@ -539,7 +568,7 @@ function patchNativeFilesMemory(extractFn, pluginRootPath) {
     if (ipcContent.includes(HOST_BRIDGE_START)) {
       ipcContent = ipcContent.replace(new RegExp(HOST_BRIDGE_START + '[\\s\\S]*?' + HOST_BRIDGE_END, 'g'), '').trimEnd();
     }
-    ipcContent = ipcContent + '\n' + buildHostBridge(pluginRootPath) + '\n';
+    ipcContent = ipcContent + '\n' + buildHostBridge(pluginRootPath, dataDirPath) + '\n';
     updates['dist/ipcHandlers.js'] = ipcContent;
     console.log('      ✓ 已注入主进程影子菜单代理 + Swarm 子帧 + 沙箱桥接: ipcHandlers.js');
   }
@@ -550,17 +579,20 @@ function patchNativeFilesMemory(extractFn, pluginRootPath) {
     if (updaterContent.includes(UPDATER_BRIDGE_START)) {
       updaterContent = updaterContent.replace(new RegExp(UPDATER_BRIDGE_START + '[\\s\\S]*?' + UPDATER_BRIDGE_END, 'g'), '');
     }
+    const pluginRootLit = JSON.stringify(pluginRootPath || '').replace(/\//g, '\\u002f');
+    const dataDirLit = JSON.stringify(dataDirPath || '').replace(/\//g, '\\u002f');
     const healHook = `${UPDATER_BRIDGE_START}
 try {
     var _agyHome = (process && process.env && (process.env.USERPROFILE || process.env.HOME)) || require('os').homedir();
-    var _agyRoot = require('path').join(_agyHome, '.gemini', 'config', 'plugins', 'Antigravity-CN');
-    var _agyCfgFile = require('path').join(_agyRoot, '.data', 'config.json');
+    var _agyRoot = ${pluginRootLit} || require('path').join(_agyHome, '.gemini', 'config', 'plugins', 'Antigravity-CN');
+    var _agyDataDir = (process && process.env && process.env.ANTIGRAVITY_I18N_DATA_DIR) || ${dataDirLit} || require('path').join(_agyRoot, '.data');
+    var _agyCfgFile = require('path').join(_agyDataDir, 'config.json');
     var _agyCfg = require('fs').existsSync(_agyCfgFile) ? JSON.parse(require('fs').readFileSync(_agyCfgFile, 'utf8')) : {};
     if (_agyCfg && _agyCfg.autoCheckAndApply) {
         var _healScript = require('path').join(_agyRoot, 'hooks', 'post-update-heal.mjs');
         if (require('fs').existsSync(_healScript)) {
             var _hc = require('child_process').spawn(process.execPath, [_healScript], {
-                detached: true, stdio: 'ignore', windowsHide: true, env: Object.assign({}, process.env, { ELECTRON_RUN_AS_NODE: '1' })
+                detached: true, stdio: 'ignore', windowsHide: true, env: Object.assign({}, process.env, { ELECTRON_RUN_AS_NODE: '1', ANTIGRAVITY_I18N_DATA_DIR: _agyDataDir })
             });
             _hc.unref();
         }
@@ -578,51 +610,67 @@ electron_updater_1.autoUpdater.quitAndInstall(`;
   return updates;
 }
 
-export async function injectTranslation(dataDirArg) {
+export async function injectTranslation(dataDirArg, options = {}) {
   const paths = resolvePaths(dataDirArg);
   if (!fs.existsSync(paths.asarFile)) {
     throw new Error(`未找到客户端文件: ${paths.asarFile}`);
   }
+  try {
+    fs.accessSync(paths.resourcesDir, fs.constants.W_OK);
+  } catch (err) {
+    throw new Error(`权限不足，无法写入 ${paths.resourcesDir}。请以管理员/提权运行或使用双轨模式。(${err.message})`);
+  }
 
   checkPendingUpdate(paths.appDir);
-  checkMacOsAsarFuse(paths.appDir);
+  checkMacOsAsarFuse(paths.appDir, Boolean(options.forceOfficial));
 
-  const checkDir = path.join(os.tmpdir(), `antigravity-i18n-check-${process.pid}-${Date.now()}`);
+  return withFileLock(path.join(paths.dataDir, 'inject.lock'), async () => {
   const tmpAsar = `${paths.asarFile}.tmp.${process.pid}`;
   console.log('=== 开始 Antigravity 零依赖增量汉化优化与注入 ===\n');
 
   try {
     console.log('[1/5] 正在流式读取 app.asar 核心入口...');
-    asar.uncacheAll();
-    let preloadContent = asar.extractFile(paths.asarFile, 'dist/preload.js').toString('utf8');
-    const isAlreadyPatched = preloadContent.includes(INJECTION_START);
+    const { preloadRel } = detectAsarEntrypoints(paths.asarFile);
+    let preloadContent = asar.extractFile(paths.asarFile, preloadRel).toString('utf8');
+    const isPristine = isAsarPristine(paths.asarFile, asar);
 
     let baseAsar = paths.asarFile;
-    if (!isAlreadyPatched) {
+    if (isPristine) {
       console.log('[2/5] 检测到全新官方版本，正在备份原始 app.asar 为 app.asar.bak...');
-      fs.copyFileSync(paths.asarFile, paths.backupFile);
-      const appVer = readAsarPackageVersion(paths.backupFile) || readAppVersion(paths, asar);
-      const origHash = computeFileSha256(paths.backupFile);
-      const bakStat = fs.statSync(paths.backupFile);
-      fs.writeFileSync(
-        paths.backupMetaFile,
-        JSON.stringify({ appVersion: appVer, originalSha256: origHash, size: bakStat.size, createdAt: new Date().toISOString() }, null, 2),
-        'utf8'
-      );
+      const tmpBak = `${paths.backupFile}.tmp.${process.pid}`;
+      try {
+        fs.copyFileSync(paths.asarFile, tmpBak);
+        const bakIntegrity = asar.verifyAsarIntegrity(tmpBak);
+        if (!bakIntegrity.ok) {
+          throw new Error(`原始 app.asar 备份完整性校验失败 (${bakIntegrity.failed}: ${bakIntegrity.reason})`);
+        }
+        const origHash = computeFileSha256(tmpBak);
+        const bakStat = fs.statSync(tmpBak);
+        replaceFileAtomic(tmpBak, paths.backupFile);
+        const appVer = readAsarPackageVersion(paths.backupFile, asar) || readAppVersion(paths, asar);
+        writeJsonAtomic(paths.backupMetaFile, {
+          appVersion: appVer,
+          originalSha256: origHash,
+          size: bakStat.size,
+          createdAt: new Date().toISOString(),
+        });
+      } catch (bakErr) {
+        try { if (fs.existsSync(tmpBak)) fs.rmSync(tmpBak, { force: true }); } catch {}
+        throw bakErr;
+      }
     } else {
-      const curVer = readAsarPackageVersion(paths.asarFile);
-      const bakVer = fs.existsSync(paths.backupFile) ? readAsarPackageVersion(paths.backupFile) : null;
-      if (bakVer && curVer && bakVer === curVer) {
+      const backupCheck = canRestoreFromBackup(paths);
+      if (backupCheck.ok) {
         baseAsar = paths.backupFile;
-        preloadContent = asar.extractFile(baseAsar, 'dist/preload.js').toString('utf8');
+        preloadContent = asar.extractFile(baseAsar, preloadRel).toString('utf8');
         console.log('[2/5] 检测到当前版本已含汉化，基于纯净备份 app.asar.bak 增量重构...');
       } else {
-        console.log('[2/5] 检测到当前版本已含汉化，正在以纯净状态更新为最新词库...');
+        console.log(`[2/5] 检测到当前版本已含汉化 (${backupCheck.reason || '无可用备份'})，正在就地剥离旧补丁并更新为最新词库...`);
       }
     }
 
     console.log('[3/5] 正在内存构建原生组件补丁与最新运行时引擎...');
-    const updates = patchNativeFilesMemory((rel) => asar.extractFile(baseAsar, rel), paths.pluginRoot);
+    const updates = patchNativeFilesMemory((rel) => asar.extractFile(baseAsar, rel), paths.pluginRoot, paths.dataDir);
 
     if (preloadContent.includes(INJECTION_START)) {
       const stripRe = new RegExp(INJECTION_START + '[\\s\\S]*?' + INJECTION_END, 'g');
@@ -632,18 +680,15 @@ export async function injectTranslation(dataDirArg) {
       console.log('      ✓ 准备进行全新注入...');
     }
 
-    const injectionCode = buildInjectionCode(paths.coreDir, paths.dataDir);
+    const injectionCode = buildInjectionCode(paths.coreDir, paths.dataDir, paths.pluginRoot);
     const updatedPreload = preloadContent + '\n' + injectionCode + '\n';
-    updates['dist/preload.js'] = updatedPreload;
-    console.log(`      ✓ 运行时翻译引擎构建完成: preload.js (${(updatedPreload.length / 1024).toFixed(1)} KB)`);
+    updates[preloadRel] = updatedPreload;
+    console.log(`      ✓ 运行时翻译引擎构建完成: ${path.basename(preloadRel)} (${(updatedPreload.length / 1024).toFixed(1)} KB)`);
 
     console.log('[4/5] 正在校验 JavaScript 语法...');
-    fs.mkdirSync(checkDir, { recursive: true });
-    for (const rel of ['dist/preload.js', 'dist/menu.js', 'dist/ipcHandlers.js', 'dist/updater.js']) {
+    for (const rel of [preloadRel, 'dist/menu.js', 'dist/ipcHandlers.js', 'dist/updater.js']) {
       if (updates[rel]) {
-        const chkFile = path.join(checkDir, path.basename(rel));
-        fs.writeFileSync(chkFile, updates[rel], 'utf8');
-        execFileSync(process.execPath, ['-c', chkFile], { stdio: 'inherit' });
+        new vm.Script(updates[rel], { filename: path.basename(rel) });
         console.log(`      ✓ ${path.basename(rel)} 语法检查通过！`);
       }
     }
@@ -658,51 +703,28 @@ export async function injectTranslation(dataDirArg) {
     if (!verify.ok) {
       throw new Error(`ASAR 完整性校验失败 (${verify.failed}: ${verify.reason})，已中止替换！`);
     }
-    try {
-      fs.renameSync(tmpAsar, paths.asarFile);
-    } catch (renameErr) {
-      if (renameErr && (renameErr.code === 'EBUSY' || renameErr.code === 'EPERM')) {
-        try {
-          fs.copyFileSync(tmpAsar, paths.asarFile);
-        } catch (copyErr) {
-          if (copyErr && (copyErr.code === 'EBUSY' || copyErr.code === 'EPERM')) {
-            throw new Error('app.asar 正在被系统占用，请先关闭 Antigravity 客户端后重试，原文件未受损坏。');
-          }
-          throw copyErr;
-        }
-      } else {
-        throw renameErr;
-      }
-    }
+    replaceFileAtomic(tmpAsar, paths.asarFile, { allowLockedCopyFallback: process.platform === 'win32' });
 
     const appVersion = readAppVersion(paths, asar);
-    let prevState = {};
-    try {
-      if (fs.existsSync(paths.stateFile)) {
-        prevState = JSON.parse(fs.readFileSync(paths.stateFile, 'utf8'));
-      }
-    } catch {}
-    fs.writeFileSync(
-      paths.stateFile,
-      JSON.stringify({ ...prevState, stampedVersion: appVersion, stampedAt: new Date().toISOString() }, null, 2),
-      'utf8'
-    );
+    const prevState = readJsonSafe(paths.stateFile, {}, { backupCorrupt: true, expectType: 'object' });
+    writeJsonAtomic(paths.stateFile, {
+      ...prevState,
+      stampedVersion: appVersion,
+      stampedAt: new Date().toISOString(),
+    });
     console.log('      ✓ 已同步更新自动检测标记');
     console.log('\n========================================');
     console.log('✨ 汉化全部完成！');
     console.log('========================================');
   } finally {
-    asar.uncacheAll();
     if (fs.existsSync(tmpAsar)) {
       try { fs.rmSync(tmpAsar, { force: true }); } catch {}
     }
-    if (fs.existsSync(checkDir)) {
-      fs.rmSync(checkDir, { recursive: true, force: true });
-    }
   }
+  });
 }
 
-if (process.argv[1] && path.basename(process.argv[1]) === 'inject.mjs' && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (isMainModule(import.meta.url)) {
   injectTranslation().catch((err) => {
     console.error('❌ 汉化失败:', err);
     process.exit(1);

@@ -2865,5 +2865,7 @@
   "Search tabs, files, extensions, subagents, artifacts, command...": "搜索标签页、文件、扩展、子智能体、产物、命令...",
   "Search tabs, files, extensions, subagents, artifacts, command": "搜索标签页、文件、扩展、子智能体、产物、命令",
   "Includes Global Permissions when working in this project.": "在此项目中工作时包含全局权限。",
-  "Includes Global Permissions when working in this project": "在此项目中工作时包含全局权限"
+  "Includes Global Permissions when working in this project": "在此项目中工作时包含全局权限",
+  "Free": "免费",
+  "Send feedback or report a problem.": "发送反馈或报告问题。"
 }

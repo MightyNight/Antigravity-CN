@@ -1,11 +1,8 @@
 import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
 import * as asar from '../core/asar-lite.mjs';
 import { resolvePaths, readAppVersion } from '../core/paths.mjs';
 import { INJECTION_START, injectTranslation } from '../core/inject.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function main() {
@@ -31,7 +28,11 @@ async function main() {
       await sleep(1000);
       await injectTranslation(paths.dataDir);
       break;
-    } catch {
+    } catch (err) {
+      if (err && err.code === 'EACCES') {
+        console.error('[post-update-heal] 权限不足 (EACCES)，已中止自愈:', err.message);
+        break;
+      }
       // File locked by NSIS/Squirrel updater or not ready yet; retry
     }
   }

@@ -1,4 +1,5 @@
 // --- Antigravity Translation Injection ---
+try {
 (function() {
     // 基础对照词典
     const dict = /*__DICT_JSON__*/{};
@@ -6,6 +7,8 @@
     // 大小写不敏感快速查找表 (O(1)，解决 CSS uppercase 导致 LAYOUT CONTROLS 匹配不到问题)
     const lowerDict = Object.create(null);
     for (const k in dict) {
+        if (!Object.prototype.hasOwnProperty.call(dict, k)) continue;
+        if (typeof dict[k] !== 'string') continue;
         lowerDict[k.toLowerCase()] = dict[k];
     }
 
@@ -82,8 +85,13 @@
         return null;
     }
 
+    const DEFAULT_DATA_DIR = /*__DEFAULT_DATA_DIR__*/'';
     function getPluginDataDir() {
         try {
+            if (typeof process !== 'undefined' && process.env && process.env.ANTIGRAVITY_I18N_DATA_DIR) {
+                return process.env.ANTIGRAVITY_I18N_DATA_DIR;
+            }
+            if (DEFAULT_DATA_DIR) return DEFAULT_DATA_DIR;
             if (typeof require !== 'function') return null;
             const pathMod = require('path');
             const osMod = require('os');
@@ -94,12 +102,24 @@
         }
     }
 
+    let ipcConfigHooked = false;
     function readPluginConfig() {
+        const ipc = getIpcRenderer();
+        if (ipc && typeof ipc.on === 'function' && !ipcConfigHooked) {
+            ipcConfigHooked = true;
+            try {
+                ipc.on('agy-cn:config-changed', (_ev, nextCfg) => {
+                    if (nextCfg && typeof nextCfg === 'object') {
+                        cachedCfg = nextCfg;
+                        cachedCfgAt = Date.now();
+                    }
+                });
+            } catch {}
+        }
         const now = Date.now();
         if (cachedCfg && now - cachedCfgAt < 2000) return cachedCfg;
         cachedCfgAt = now;
         try {
-            const ipc = getIpcRenderer();
             if (ipc && typeof ipc.sendSync === 'function') {
                 const res = ipc.sendSync('agy-cn:get-config-sync');
                 if (res && typeof res === 'object') {
@@ -124,14 +144,17 @@
         return cachedCfg;
     }
 
-    function isTranslationEnabled() {
+    function getConfigBool(key, defVal) {
         const cfg = readPluginConfig();
-        return typeof cfg.enableTranslation === 'boolean' ? cfg.enableTranslation : ENABLE_TRANSLATION_DEFAULT;
+        return typeof cfg[key] === 'boolean' ? cfg[key] : defVal;
+    }
+
+    function isTranslationEnabled() {
+        return getConfigBool('enableTranslation', ENABLE_TRANSLATION_DEFAULT);
     }
 
     function isCollectMissedEnabled() {
-        const cfg = readPluginConfig();
-        return typeof cfg.collectMissedUi === 'boolean' ? cfg.collectMissedUi : COLLECT_MISSED_UI_DEFAULT;
+        return getConfigBool('collectMissedUi', COLLECT_MISSED_UI_DEFAULT);
     }
 
     const UI_CHROME_SELECTOR = '[role="menu"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="listbox"], [role="option"], [role="dialog"], [role="alertdialog"], [role="tooltip"], [role="tab"], [role="tablist"], [role="switch"], [data-testid*="customize"], [data-testid*="filter"], [data-testid*="setting"]';
@@ -139,36 +162,7 @@
     const missedBuffer = new Set();
     let missedFlushTimer = null;
 
-    const AI_MODEL_NAME_RE = /^(?:Gemini|Claude|GPT|Llama|Mistral|DeepSeek|Qwen|Grok)(?:[-\s]+(?:\d+(?:\.\d+)*|Pro|Flash|Ultra|Lite|Mini|Nano|Opus|Sonnet|Haiku|Neon|Carbon|Hydrogen|Argon|Helium|Oxygen|Xenon|Krypton|Omni|Live|Thinking|Preview|Exp|High|Medium|Low|Fast|Max|API|CLI|SDK|Web))+$/i;
-    const BRAND_OR_PRODUCT_RE = /^(?:Google\s+AI\s+(?:Pro|Ultra|Plus|Studio)|AI\s+(?:Pro|Ultra)|Google\s+(?:Drive|Docs|Sheets|Slides|Calendar|Gmail|Chrome|Cloud|Antigravity(?:\s+SDK)?)|Antigravity(?:-CN)?|Orchestrator|Turbo|Mendel|Default\s*\(Mendel\)|Firebase|Figma|Canva|Cloudflare|Netlify|Databricks|Auth0|Looker|ClickUp|Harvey|Bigin|Arize\s+AX|GitHub|Chromium|Electron|Node\.js|Gemini\s+API|Google\s+Antigravity\s+SDK|Gruvbox\s+Material|One\s+Dark\s+Pro|Solarized\s+(?:Dark|Light)|Tokyo\s+Night|Dracula|Nord|Monokai)$/i;
-    const KEYCAP_RE = /^(?:Ctrl|Alt|Shift|Cmd|Meta|Enter|Esc|Tab|Space|Backspace|Delete|Up|Down|Left|Right)$/;
-    const SNAKE_ID_RE = /^[A-Za-z0-9-]+_[A-Za-z0-9_.-]+$/;
-    const PAREN_ID_RE = /\([A-Za-z0-9_-]+_[A-Za-z0-9_-]+\)$/;
-    const SLUG_ID_RE = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+){2,}$/;
-    const SLASH_TOKEN_RE = /^\/[A-Za-z][\w-]*$/;
-    const KEBAB_ID_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/;
-    const LOWERCASE_RESERVED_IDS = new Set([
-        'plan', 'browser', 'teamwork', 'learn', 'boost', 'compact',
-        'schedule', 'goal', 'swarm', 'automation', 'conversations',
-        'plugin', 'skills', 'rules', 'grill-me', 'agy-customizations', 'antigravity-cn',
-    ]);
-
-    function isNonTranslatableProperNoun(raw) {
-        const s = String(raw || '').trim();
-        if (!s) return false;
-        if (LOWERCASE_RESERVED_IDS.has(s)) return true;
-        if (SLASH_TOKEN_RE.test(s)) return true;
-        if (KEBAB_ID_RE.test(s)) return true;
-        if (AI_MODEL_NAME_RE.test(s)) return true;
-        if (BRAND_OR_PRODUCT_RE.test(s)) return true;
-        if (KEYCAP_RE.test(s)) return true;
-        if (SNAKE_ID_RE.test(s)) return true;
-        if (PAREN_ID_RE.test(s)) return true;
-        if (SLUG_ID_RE.test(s)) return true;
-        if (s.includes('↵')) return true;
-        if (s.split(/\s+/).length <= 3 && !/[.,!?;:()[\]]/.test(s) && /\b(?:Enter|Ctrl|Alt|Shift|Cmd)$/.test(s)) return true;
-        return false;
-    }
+    /*__PROPER_NOUNS_CODE__*/function isNonTranslatableProperNoun() { return false; }
 
     function isSafeRuntimeUiCandidate(trimmed) {
         if (!trimmed || trimmed.length < 2 || trimmed.length > 120) return false;
@@ -180,6 +174,7 @@
         if (/\.(js|ts|tsx|jsx|json|md|css|html|exe|bat|ps1|sh|py|png|jpg|svg)$/i.test(trimmed)) return false;
         if (/^(?:Ctrl|Alt|Cmd|Shift|Meta)\+/i.test(trimmed)) return false;
         if (/^(?:Google Sans|Inter|Roboto|Consolas|Menlo|Cascadia Code|JetBrains Mono|SF Pro)(?:\s+Mono)?$/i.test(trimmed)) return false;
+        if (/^(?:AIza[0-9A-Za-z_-]{12,}|sk-[A-Za-z0-9]{12,}|ghp_[A-Za-z0-9]{12,}|gho_[A-Za-z0-9]{12,})/.test(trimmed)) return false;
         if (trimmed.split(/\s+/).length > 18) return false;
         return true;
     }
@@ -228,7 +223,9 @@
                 if (merged.size >= 150) break;
                 merged.add(item);
             }
-            fsMod.writeFileSync(missedPath, JSON.stringify(Array.from(merged), null, 2), 'utf8');
+            const tmpMissed = missedPath + '.tmp.' + Date.now();
+            fsMod.writeFileSync(tmpMissed, JSON.stringify(Array.from(merged), null, 2), 'utf8');
+            fsMod.renameSync(tmpMissed, missedPath);
         } catch {}
     }
 
@@ -357,6 +354,21 @@
         return isProtectedContainer(elem);
     }
 
+    const SURFACE_WORD_MAP = {
+        cloud: '云端',
+        remote: '远程',
+        local: '本地',
+        enterprise: '企业',
+        project: '项目',
+        workspace: '工作区',
+        folders: '文件夹',
+        resources: '资源',
+    };
+    function mapSurfaceWord(w) {
+        const lw = String(w || '').trim().toLowerCase();
+        return SURFACE_WORD_MAP[lw] || w;
+    }
+
     function translateText(text) {
         if (!text || typeof text !== 'string') return text;
         const trimmed = text.trim();
@@ -364,13 +376,13 @@
         if (isNonTranslatableProperNoun(trimmed)) return text;
 
         // 1. 精确全匹配（最高优先级，O(1) 字典查表）
-        if (Object.prototype.hasOwnProperty.call(dict, trimmed)) {
+        if (Object.prototype.hasOwnProperty.call(dict, trimmed) && typeof dict[trimmed] === 'string') {
             return replaceTrimmed(text, trimmed, dict[trimmed]);
         }
 
         // 2. 空白字符规范化匹配（应对 HTML/CSS 换行导致的多行文本）
         const normalized = trimmed.replace(whitespaceRe, ' ');
-        if (Object.prototype.hasOwnProperty.call(dict, normalized)) {
+        if (Object.prototype.hasOwnProperty.call(dict, normalized) && typeof dict[normalized] === 'string') {
             return replaceTrimmed(text, trimmed, dict[normalized]);
         }
 
@@ -397,7 +409,7 @@
             if (patterns[i].re.test(trimmed)) {
                 return replaceTrimmed(text, trimmed, trimmed.replace(patterns[i].re, patterns[i].rep));
             }
-            if (patterns[i].re.test(normalized)) {
+            if (normalized !== trimmed && patterns[i].re.test(normalized)) {
                 return replaceTrimmed(text, trimmed, normalized.replace(patterns[i].re, patterns[i].rep));
             }
         }
@@ -409,20 +421,6 @@
         }
 
         // 6. 受控动态模板长句处理
-        const mapSurfaceWord = (w) => {
-            const lw = String(w || '').trim().toLowerCase();
-            const map = {
-                cloud: '云端',
-                remote: '远程',
-                local: '本地',
-                enterprise: '企业',
-                project: '项目',
-                workspace: '工作区',
-                folders: '文件夹',
-                resources: '资源',
-            };
-            return map[lw] || w;
-        };
 
         let m;
         if ((m = normalized.match(/^Controls permissions for (.+?) conversations\.$/i))) {
@@ -485,26 +483,11 @@
             return res;
         }
 
-        // (B) 针对 "Learn more about ..." 动态信息提示
-        if (/^Learn more about/i.test(trimmed)) {
-            const after = trimmed.slice(16).trim();
-            if (!after) {
-                return replaceTrimmed(text, trimmed, '了解更多关于');
-            }
-            const transTerm =
-                (Object.prototype.hasOwnProperty.call(dict, after) ? dict[after] : null) ||
-                (Object.prototype.hasOwnProperty.call(lowerDict, after.toLowerCase()) ? lowerDict[after.toLowerCase()] : null) ||
-                after;
-            return replaceTrimmed(text, trimmed, '了解更多关于 ' + transTerm);
-        }
-
-        // (C) 针对包含独立链接拆分的 "Also includes ... when working in ..." 句子
+        // (B) 针对包含独立链接拆分的 "Also includes ... when working in ..." 句子
         if (trimmed.includes('Also includes') || trimmed.includes('when working')) {
             let res = text.replace(/Also includes/gi, '亦包含');
             res = res.replace(/when working in these conversations\.?/gi, '（在此类独立会话中生效）。');
             res = res.replace(/when working in this project\.?/gi, '（在当前项目中生效）。');
-            res = res.replace(/when working in these conversations/gi, '（在此类独立会话中生效）');
-            res = res.replace(/when working in this project/gi, '（在当前项目中生效）');
             res = res.replace(/when working/gi, '生效于');
             return res;
         }
@@ -524,6 +507,12 @@
             rec[field].trans = trans;
         }
         trackedAttrElements.add(node);
+        if (trackedAttrElements.size > 2000) {
+            for (const el of trackedAttrElements) {
+                if (el && el.isConnected === false) trackedAttrElements.delete(el);
+                if (trackedAttrElements.size <= 1600) break;
+            }
+        }
     }
 
     function translateElementAttributes(node) {
@@ -632,21 +621,18 @@
         for (let i = 0; i < TYPED_TEMPLATE_SPECS.length; i++) {
             const en = TYPED_TEMPLATE_SPECS[i][0];
             const zh = TYPED_TEMPLATE_SPECS[i][1];
-            const order = [];
             let reStr = '^';
             let lastIdx = 0;
             let m;
             PH_RE.lastIndex = 0;
             while ((m = PH_RE.exec(en)) !== null) {
                 reStr += escapeRe(en.slice(lastIdx, m.index)) + PH_PATTERNS[m[1]];
-                order.push(m[1]);
                 lastIdx = m.index + m[0].length;
             }
             reStr += escapeRe(en.slice(lastIdx)) + '$';
             const compiled = {
                 re: new RegExp(reStr, 'i'),
                 zh: zh,
-                order: order,
             };
             const firstCh = en[0];
             if (firstCh === '{') {
@@ -738,8 +724,10 @@
         return true;
     }
 
-    function translateNode(node) {
-        if (!node || !isTranslationEnabled()) return;
+    const observedShadowRoots = typeof WeakSet === 'function' ? new WeakSet() : null;
+
+    function translateNodeInner(node) {
+        if (!node) return;
 
         // 文本节点
         if (node.nodeType === 3) {
@@ -752,7 +740,7 @@
             const children = node.childNodes;
             if (children) {
                 for (let i = 0; i < children.length; i++) {
-                    translateNode(children[i]);
+                    translateNodeInner(children[i]);
                 }
             }
             return;
@@ -773,24 +761,39 @@
 
             translateElementAttributes(node);
 
+            if (node.shadowRoot) {
+                try {
+                    if (observedShadowRoots && !observedShadowRoots.has(node.shadowRoot)) {
+                        observedShadowRoots.add(node.shadowRoot);
+                        observer.observe(node.shadowRoot, OBSERVER_OPTS);
+                    }
+                } catch {}
+                translateNodeInner(node.shadowRoot);
+            }
+
             if (tryTranslateSplitElement(node)) return;
 
             const children = node.childNodes;
             if (children) {
                 for (let i = 0; i < children.length; i++) {
-                    translateNode(children[i]);
+                    translateNodeInner(children[i]);
                 }
             }
         }
     }
 
-    // 微任务队列 + 6ms 时间切片批处理（防止长对话/流式输出阻塞主线程）
+    function translateNode(node) {
+        if (!node || !isTranslationEnabled()) return;
+        translateNodeInner(node);
+    }
+
+    // 微任务首片 + 宏任务 6ms 时间切片批处理（防止长对话/流式输出阻塞渲染帧）
     const pendingElementQueue = new Set();
     const pendingTextQueue = new Set();
     const pendingAttrQueue = new Set();
     let flushScheduled = false;
 
-    function scheduleMicrotaskFlush() {
+    function scheduleMicrotaskFlush(useMacrotask) {
         if (flushScheduled) return;
         flushScheduled = true;
         const runner = () => {
@@ -812,7 +815,7 @@
                     }
                 } catch {}
                 if (Date.now() - start >= BUDGET_MS) {
-                    scheduleMicrotaskFlush();
+                    scheduleMicrotaskFlush(true);
                     return;
                 }
             }
@@ -824,22 +827,23 @@
                     }
                 } catch {}
                 if (Date.now() - start >= BUDGET_MS) {
-                    scheduleMicrotaskFlush();
+                    scheduleMicrotaskFlush(true);
                     return;
                 }
             }
             for (const n of pendingElementQueue) {
                 pendingElementQueue.delete(n);
                 try {
-                    translateNode(n);
+                    translateNodeInner(n);
                 } catch {}
                 if (Date.now() - start >= BUDGET_MS) {
-                    scheduleMicrotaskFlush();
+                    scheduleMicrotaskFlush(true);
                     return;
                 }
             }
         };
-        if (typeof queueMicrotask === 'function') queueMicrotask(runner);
+        if (useMacrotask && typeof setTimeout === 'function') setTimeout(runner, 0);
+        else if (typeof queueMicrotask === 'function') queueMicrotask(runner);
         else if (typeof setTimeout === 'function') setTimeout(runner, 0);
         else runner();
     }
@@ -870,9 +874,10 @@
     // 左侧栏底部双行额度进度条 (Antigravity-CN Quota Widget)
     // ========================================================
     function isQuotaWidgetEnabled() {
-        const cfg = readPluginConfig();
-        return typeof cfg.showQuotaWidget === 'boolean' ? cfg.showQuotaWidget : SHOW_QUOTA_WIDGET_DEFAULT;
+        return getConfigBool('showQuotaWidget', SHOW_QUOTA_WIDGET_DEFAULT);
     }
+
+    const pad2 = (n) => (n < 10 ? '0' + n : String(n));
 
     function formatResetCountdown(resetTimeIso) {
         if (!resetTimeIso) return '--';
@@ -894,23 +899,21 @@
         const target = new Date(resetTimeIso);
         const ms = target.getTime();
         if (Number.isNaN(ms)) return '';
-        const pad = (n) => (n < 10 ? '0' + n : String(n));
-        const hm = pad(target.getHours()) + ':' + pad(target.getMinutes());
+        const hm = pad2(target.getHours()) + ':' + pad2(target.getMinutes());
         const now = new Date();
         const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
         const startOfTarget = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
         const dayDiff = Math.round((startOfTarget - startOfToday) / 86400000);
         if (dayDiff === 0) return '今天 ' + hm;
         if (dayDiff === 1) return '明天 ' + hm;
-        return pad(target.getMonth() + 1) + '-' + pad(target.getDate()) + ' ' + hm;
+        return pad2(target.getMonth() + 1) + '-' + pad2(target.getDate()) + ' ' + hm;
     }
 
     function formatClockTime(tsMs) {
         if (!tsMs) return '';
         const d = new Date(tsMs);
         if (Number.isNaN(d.getTime())) return '';
-        const pad = (n) => (n < 10 ? '0' + n : String(n));
-        return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+        return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
     }
 
     function localizeQuotaGroupTitle(rawTitle) {
@@ -1380,6 +1383,9 @@
                 if (widget) widget.style.display = 'none';
                 return null;
             }
+            if (widget && widget.style.display === 'none') {
+                widget.style.display = 'block';
+            }
 
             if (!widget) {
                 widget = document.createElement('div');
@@ -1463,9 +1469,18 @@
 
         let lastFetchAt = 0;
         let lastManualForceAt = 0;
+        let rpcFailures = 0;
+        let rpcOpenUntil = 0;
 
         async function postLs(method, csrf, bodyObj) {
+            if (Date.now() < rpcOpenUntil) return null;
+            let ac = null;
+            let timer = null;
             try {
+                if (typeof AbortController === 'function') {
+                    ac = new AbortController();
+                    timer = setTimeout(() => { try { ac.abort(); } catch {} }, 8000);
+                }
                 const res = await fetch('/exa.language_server_pb.LanguageServerService/' + method, {
                     method: 'POST',
                     headers: {
@@ -1473,9 +1488,32 @@
                         'x-codeium-csrf-token': csrf,
                     },
                     body: JSON.stringify(bodyObj || {}),
+                    ...(ac ? { signal: ac.signal } : {}),
                 });
-                if (res && res.ok) return await res.json();
-            } catch {}
+                if (res && res.ok) {
+                    rpcFailures = 0;
+                    return await res.json();
+                }
+                if (res && (res.status === 404 || res.status === 405 || res.status === 501)) {
+                    rpcFailures += 3;
+                } else {
+                    rpcFailures++;
+                }
+            } catch {
+                rpcFailures++;
+            } finally {
+                if (timer) clearTimeout(timer);
+            }
+            if (rpcFailures >= 3) {
+                const backoff = Math.min(300000, 15000 * Math.pow(2, Math.min(rpcFailures - 3, 4)));
+                rpcOpenUntil = Date.now() + backoff;
+                try {
+                    window.__AGY_CN_DIAG__ = Object.assign(window.__AGY_CN_DIAG__ || {}, {
+                        quotaRpcFailures: rpcFailures,
+                        quotaRpcBackoffUntil: rpcOpenUntil,
+                    });
+                } catch {}
+            }
             return null;
         }
 
@@ -1544,12 +1582,20 @@
             } catch {}
         }
 
+        let quotaMissCount = 0;
         setInterval(() => {
             try {
                 if (isQuotaWidgetEnabled()) {
-                    if (!document.getElementById('agy-cn-quota-widget') && document.querySelector('[data-testid="settings-button"]')) {
+                    const existingW = document.getElementById('agy-cn-quota-widget');
+                    if (existingW) {
+                        quotaMissCount = 0;
+                        if (existingW.style.display === 'none') renderQuota(lastData);
+                    } else if (document.querySelector('[data-testid="settings-button"]')) {
+                        quotaMissCount = 0;
                         renderQuota(lastData);
                         if (!lastData) fetchAndRender(false);
+                    } else {
+                        quotaMissCount++;
                     }
                 } else {
                     removeWidget();
@@ -1559,6 +1605,7 @@
 
         setInterval(() => {
             try {
+                if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
                 if (isQuotaWidgetEnabled()) fetchAndRender(false);
             } catch {}
         }, 300000);
@@ -1650,13 +1697,16 @@
 
     function initTokenWidget() {
         if (typeof window === 'undefined' || typeof fetch !== 'function' || !document.querySelectorAll) return;
+        if (window.self && window.top && window.self !== window.top) return;
 
         const tokenCache = new Map();
         const inFlight = new Set();
+        let tokenRpcFailures = 0;
+        let tokenRpcOpenUntil = 0;
         const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
         const URL_UUID_RE = /\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
 
-        function resolveCascadeIdForBox(box) {
+        function resolveCascadeIdForBox(box, totalBoxes) {
             try {
                 if (box && box.closest) {
                     const view = box.closest('[data-testid="conversation-view"], [data-quotable-pane-cascade-id], [data-cascade-id]');
@@ -1667,7 +1717,7 @@
                         if (cid && UUID_RE.test(cid)) return cid;
                     }
                 }
-                if (typeof window !== 'undefined' && window.location) {
+                if ((!totalBoxes || totalBoxes <= 1) && typeof window !== 'undefined' && window.location) {
                     const locStr = String(window.location.pathname || '') + ' ' + String(window.location.hash || '');
                     const m = locStr.match(URL_UUID_RE);
                     if (m && m[1]) return m[1];
@@ -1702,16 +1752,51 @@
 
         function renderBar(bar, cascadeId, state, loading) {
             if (!bar) return;
+            const sig = [
+                cascadeId || '',
+                loading ? '1' : '0',
+                state ? `${state.totalTokens}:${state.inputTokens}:${state.cacheReadTokens}:${state.outputTokens}:${state.lastContextTokens}:${state.calls}` : 'none',
+            ].join('|');
+            if (bar.__agyCnSig === sig && bar.__agyCnTitleEl && bar.__agyCnDetailEl && bar.__agyCnBtnEl) {
+                return;
+            }
+            bar.__agyCnSig = sig;
             bar.setAttribute('data-cascade-id', cascadeId || '');
-            bar.innerHTML = '';
+            bar.__agyCnCascadeId = cascadeId || '';
 
-            const left = document.createElement('div');
-            left.style.cssText = 'display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0;';
+            if (!bar.__agyCnTitleEl || !bar.__agyCnDetailEl || !bar.__agyCnBtnEl) {
+                bar.innerHTML = '';
+                const left = document.createElement('div');
+                left.style.cssText = 'display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0;';
 
-            const titleSpan = document.createElement('span');
-            titleSpan.style.cssText = 'font-weight:600;';
-            const detailSpan = document.createElement('span');
-            detailSpan.style.cssText = 'opacity:0.78;';
+                const titleSpan = document.createElement('span');
+                titleSpan.style.cssText = 'font-weight:600;';
+                const detailSpan = document.createElement('span');
+                detailSpan.style.cssText = 'opacity:0.78;';
+                left.appendChild(titleSpan);
+                left.appendChild(detailSpan);
+                bar.appendChild(left);
+
+                const refreshBtn = document.createElement('button');
+                refreshBtn.type = 'button';
+                refreshBtn.title = '刷新当前对话 Token 统计（Shift+点击 全量重算）';
+                refreshBtn.style.cssText = 'background:transparent; border:none; color:inherit; cursor:pointer; padding:0 2px; font-size:11px; opacity:0.75; flex-shrink:0;';
+                refreshBtn.onclick = function(e) {
+                    if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+                    const cid = bar.__agyCnCascadeId;
+                    if (!cid) return;
+                    fetchTokenUsage(cid, Boolean(e && e.shiftKey));
+                };
+                bar.appendChild(refreshBtn);
+
+                bar.__agyCnTitleEl = titleSpan;
+                bar.__agyCnDetailEl = detailSpan;
+                bar.__agyCnBtnEl = refreshBtn;
+            }
+
+            const titleSpan = bar.__agyCnTitleEl;
+            const detailSpan = bar.__agyCnDetailEl;
+            const refreshBtn = bar.__agyCnBtnEl;
 
             if (!cascadeId) {
                 titleSpan.textContent = '⚡ 本对话消耗';
@@ -1738,22 +1823,7 @@
                     '最近请求上下文: ~' + state.lastContextTokens.toLocaleString() + '\n' +
                     '累计模型调用: ' + state.calls + ' 次';
             }
-
-            left.appendChild(titleSpan);
-            left.appendChild(detailSpan);
-            bar.appendChild(left);
-
-            const refreshBtn = document.createElement('button');
-            refreshBtn.type = 'button';
             refreshBtn.textContent = loading ? '...' : '↻';
-            refreshBtn.title = '刷新当前对话 Token 统计（Shift+点击 全量重算）';
-            refreshBtn.style.cssText = 'background:transparent; border:none; color:inherit; cursor:pointer; padding:0 2px; font-size:11px; opacity:0.75; flex-shrink:0;';
-            refreshBtn.onclick = function(e) {
-                if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
-                if (!cascadeId) return;
-                fetchTokenUsage(cascadeId, Boolean(e && e.shiftKey));
-            };
-            bar.appendChild(refreshBtn);
         }
 
         function rerenderMatchingBars(cascadeId) {
@@ -1770,10 +1840,17 @@
 
         async function fetchTokenUsage(cascadeId, resetOffset) {
             if (!cascadeId || inFlight.has(cascadeId) || !isTokenWidgetEnabled()) return;
+            if (!resetOffset && Date.now() < tokenRpcOpenUntil) return;
             inFlight.add(cascadeId);
             if (resetOffset) tokenCache.delete(cascadeId);
             rerenderMatchingBars(cascadeId);
+            let ac = null;
+            let timer = null;
             try {
+                if (typeof AbortController === 'function') {
+                    ac = new AbortController();
+                    timer = setTimeout(() => { try { ac.abort(); } catch {} }, 8000);
+                }
                 const csrf = (window.__APP_CONFIG__ && window.__APP_CONFIG__.csrfToken) ||
                     (typeof localStorage !== 'undefined' && localStorage.getItem('agy_session_csrf_token')) || '';
                 const prev = tokenCache.get(cascadeId) || null;
@@ -1788,14 +1865,36 @@
                         cascadeId: cascadeId,
                         generatorMetadataOffset: offset,
                     }),
+                    ...(ac ? { signal: ac.signal } : {}),
                 });
                 if (res && res.ok) {
+                    tokenRpcFailures = 0;
                     const data = await res.json();
                     const items = Array.isArray(data && data.generatorMetadata) ? data.generatorMetadata : [];
                     const next = aggregateGeneratorMetadata(prev, items);
                     tokenCache.set(cascadeId, next);
+                    if (tokenCache.size > 200) {
+                        const oldestKey = tokenCache.keys().next().value;
+                        if (oldestKey !== undefined) tokenCache.delete(oldestKey);
+                    }
+                } else if (res && (res.status === 404 || res.status === 405 || res.status === 501)) {
+                    tokenRpcFailures += 3;
+                } else {
+                    tokenRpcFailures++;
                 }
-            } catch {} finally {
+            } catch {
+                tokenRpcFailures++;
+            } finally {
+                if (timer) clearTimeout(timer);
+                if (tokenRpcFailures >= 3) {
+                    tokenRpcOpenUntil = Date.now() + Math.min(300000, 15000 * Math.pow(2, Math.min(tokenRpcFailures - 3, 4)));
+                    try {
+                        window.__AGY_CN_DIAG__ = Object.assign(window.__AGY_CN_DIAG__ || {}, {
+                            tokenRpcFailures: tokenRpcFailures,
+                            tokenRpcBackoffUntil: tokenRpcOpenUntil,
+                        });
+                    } catch {}
+                }
                 inFlight.delete(cascadeId);
                 rerenderMatchingBars(cascadeId);
             }
@@ -1811,7 +1910,7 @@
                 const seenIds = new Set();
                 for (let i = 0; i < boxes.length; i++) {
                     const box = boxes[i];
-                    const cascadeId = resolveCascadeIdForBox(box);
+                    const cascadeId = resolveCascadeIdForBox(box, boxes.length);
                     const bar = ensureTokenBar(box);
                     const cached = cascadeId ? (tokenCache.get(cascadeId) || null) : null;
                     renderBar(bar, cascadeId, cached, cascadeId ? inFlight.has(cascadeId) : false);
@@ -1894,8 +1993,16 @@
             if (lastTranslationEnabled) translateNode(root);
         }
         hookShadowDom();
-        try { initQuotaWidget(); } catch {}
-        try { initTokenWidget(); } catch {}
+        try {
+            if (typeof window === 'undefined' || !window.self || !window.top || window.self === window.top) {
+                initQuotaWidget();
+            }
+        } catch {}
+        try {
+            if (typeof window === 'undefined' || !window.self || !window.top || window.self === window.top) {
+                initTokenWidget();
+            }
+        } catch {}
         if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
             window.addEventListener('load', rescanVisibleDom);
         }
@@ -1922,11 +2029,16 @@
         }
     }
 
-    if (document.readyState === 'loading') {
-        init();
-        document.addEventListener('DOMContentLoaded', rescanVisibleDom);
-    } else {
-        init();
+    if (typeof globalThis === 'undefined' || !globalThis.__AGY_CN_EXPORT_ONLY__) {
+        if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined') {
+            init();
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', rescanVisibleDom);
+            }
+        }
     }
 })();
+} catch (e) {
+    if (typeof console !== 'undefined' && console.warn) console.warn('[Antigravity-CN] degraded:', e);
+}
 // --- End Injection ---

@@ -2,25 +2,49 @@ import { execFileSync, spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { fileURLToPath } from 'url';
 import * as asar from './asar-lite.mjs';
-import { resolvePaths } from './paths.mjs';
-import { buildInjectionCode, computeFileSha256, injectTranslation } from './inject.mjs';
+import { resolvePaths, isMainModule } from './paths.mjs';
+import { buildInjectionCode, injectTranslation } from './inject.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const OFFICIAL_APP = '/Applications/Antigravity.app';
+const OFFICIAL_APP = fs.existsSync('/Applications/Antigravity.app')
+  ? '/Applications/Antigravity.app'
+  : path.join(os.homedir(), 'Applications', 'Antigravity.app');
 const CLONED_APP = path.join(os.homedir(), 'Applications', 'Antigravity 中文.app');
 
-function verifyOfficialSignature(appPath) {
-  if (!fs.existsSync(appPath)) {
-    throw new Error(`未找到官方 Antigravity 应用: ${appPath}`);
-  }
-  const out = execFileSync('codesign', ['-dv', '--verbose=2', appPath], {
+function readMacBundleExecutable(appPath) {
+  const plistFile = path.join(appPath, 'Contents', 'Info.plist');
+  try {
+    const jsonStr = execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plistFile], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const plist = JSON.parse(jsonStr);
+    if (plist?.CFBundleExecutable) {
+      const candidate = path.join(appPath, 'Contents', 'MacOS', String(plist.CFBundleExecutable));
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  } catch {}
+  return path.join(appPath, 'Contents', 'MacOS', 'Electron');
+}
+
+function updateAsarIntegrityPlist(plistFile, headerSha) {
+  const jsonStr = execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plistFile], {
     encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'pipe', 'ignore'],
   });
-  // codesign -dv writes metadata to stderr in some versions, capture via 2>&1 shell if needed
-  return out;
+  const plist = JSON.parse(jsonStr);
+  if (!plist.ElectronAsarIntegrity || typeof plist.ElectronAsarIntegrity !== 'object') {
+    plist.ElectronAsarIntegrity = {};
+  }
+  const key = Object.keys(plist.ElectronAsarIntegrity).find((k) => k.endsWith('app.asar')) || 'Resources/app.asar';
+  plist.ElectronAsarIntegrity[key] = { algorithm: 'SHA256', hash: headerSha };
+  const tmpPlist = `${plistFile}.tmp.${process.pid}`;
+  fs.writeFileSync(tmpPlist, JSON.stringify(plist), 'utf8');
+  try {
+    execFileSync('/usr/bin/plutil', ['-convert', 'xml1', '-o', plistFile, tmpPlist], { stdio: 'ignore' });
+  } finally {
+    try { if (fs.existsSync(tmpPlist)) fs.rmSync(tmpPlist, { force: true }); } catch {}
+  }
 }
 
 function sendCdpPipe(pipeIn, id, method, params = {}, sessionId = undefined) {
@@ -39,13 +63,13 @@ async function launchSignedMode() {
     throw new Error('官方 /Applications/Antigravity.app 签名校验未通过，已中止安全启动。');
   }
 
-  const execPath = path.join(OFFICIAL_APP, 'Contents', 'MacOS', 'Electron');
+  const execPath = readMacBundleExecutable(OFFICIAL_APP);
   if (!fs.existsSync(execPath)) {
-    throw new Error(`未找到可执行的 Electron 主程序: ${execPath}`);
+    throw new Error(`未找到可执行的 Antigravity 主程序: ${execPath}`);
   }
 
   const paths = resolvePaths();
-  const injectionScript = buildInjectionCode(paths.coreDir, paths.dataDir);
+  const injectionScript = buildInjectionCode(paths.coreDir, paths.dataDir, paths.pluginRoot);
   const frameGuard = `if(!window.__agyCnFramePatched){window.__agyCnFramePatched=true;\n${injectionScript}\n}`;
 
   const child = spawn(execPath, ['--remote-debugging-pipe'], {
@@ -57,6 +81,12 @@ async function launchSignedMode() {
   const cdpOut = child.stdio[4];
   let buf = '';
   let nextId = 1;
+  const attachedTargets = new Set();
+
+  cdpIn.on('error', () => {});
+  child.on('exit', () => {
+    try { cdpIn.destroy(); } catch {}
+  });
 
   const injectSession = (sessionId) => {
     sendCdpPipe(cdpIn, nextId++, 'Page.enable', {}, sessionId);
@@ -78,6 +108,13 @@ async function launchSignedMode() {
           if (!url.includes('antigravity-cn')) {
             injectSession(msg.params.sessionId);
           }
+        } else if (Array.isArray(msg.result?.targetInfos)) {
+          for (const t of msg.result.targetInfos) {
+            if (!t?.targetId || attachedTargets.has(t.targetId)) continue;
+            if (String(t.url || '').includes('antigravity-cn')) continue;
+            attachedTargets.add(t.targetId);
+            sendCdpPipe(cdpIn, nextId++, 'Target.attachToTarget', { targetId: t.targetId, flatten: true });
+          }
         }
       } catch {}
     }
@@ -89,6 +126,7 @@ async function launchSignedMode() {
     flatten: true,
   });
   sendCdpPipe(cdpIn, nextId++, 'Target.setDiscoverTargets', { discover: true });
+  sendCdpPipe(cdpIn, nextId++, 'Target.getTargets', {});
 
   console.log('✅ 已通过匿名管道（--remote-debugging-pipe）零改包启动官方 Antigravity！');
   console.log('   Apple 公证签名与官方 ShipIt 自动更新保持 100% 完好。');
@@ -102,36 +140,33 @@ async function cloneAppMode() {
     throw new Error(`未找到官方 Antigravity 应用: ${OFFICIAL_APP}`);
   }
   fs.mkdirSync(path.dirname(CLONED_APP), { recursive: true });
-  if (fs.existsSync(CLONED_APP)) {
-    fs.rmSync(CLONED_APP, { recursive: true, force: true });
+  const tmpApp = `${CLONED_APP}.tmp.${process.pid}`;
+  if (fs.existsSync(tmpApp)) {
+    fs.rmSync(tmpApp, { recursive: true, force: true });
   }
-  execFileSync('ditto', [OFFICIAL_APP, CLONED_APP], { stdio: 'inherit' });
+  execFileSync('ditto', [OFFICIAL_APP, tmpApp], { stdio: 'inherit' });
 
   const prevAppDir = process.env.ANTIGRAVITY_APP_DIR;
-  process.env.ANTIGRAVITY_APP_DIR = path.join(CLONED_APP, 'Contents');
+  process.env.ANTIGRAVITY_APP_DIR = path.join(tmpApp, 'Contents');
   try {
-    await injectTranslation();
-    const asarFile = path.join(CLONED_APP, 'Contents', 'Resources', 'app.asar');
-    const plistFile = path.join(CLONED_APP, 'Contents', 'Info.plist');
-    const { headerSize } = asar.readHeader(asarFile);
-    const fd = fs.openSync(asarFile, 'r');
-    const hdrBuf = Buffer.allocUnsafe(8 + headerSize);
-    fs.readSync(fd, hdrBuf, 0, hdrBuf.length, 0);
-    fs.closeSync(fd);
-    const asarSha = computeFileSha256(asarFile);
+    await injectTranslation(undefined, { forceOfficial: true });
+    const asarFile = path.join(tmpApp, 'Contents', 'Resources', 'app.asar');
+    const plistFile = path.join(tmpApp, 'Contents', 'Info.plist');
+    const headerSha = asar.computeAsarHeaderSha256(asarFile);
     try {
-      execFileSync('/usr/bin/plutil', [
-        '-replace',
-        'ElectronAsarIntegrity.Resources/app\\.asar.hash',
-        '-string',
-        asarSha,
-        plistFile,
-      ], { stdio: 'ignore' });
+      updateAsarIntegrityPlist(plistFile, headerSha);
     } catch {}
-    execFileSync('codesign', ['--force', '--deep', '--sign', '-', CLONED_APP], { stdio: 'inherit' });
-    execFileSync('codesign', ['--verify', '--deep', '--strict', CLONED_APP], { stdio: 'inherit' });
+    execFileSync('codesign', ['--force', '--deep', '--sign', '-', tmpApp], { stdio: 'inherit' });
+    execFileSync('codesign', ['--verify', '--deep', '--strict', tmpApp], { stdio: 'inherit' });
+    if (fs.existsSync(CLONED_APP)) {
+      fs.rmSync(CLONED_APP, { recursive: true, force: true });
+    }
+    fs.renameSync(tmpApp, CLONED_APP);
     console.log(`✅ 独立中文副本已就绪: ${CLONED_APP}（官方原版未受任何改动）`);
   } finally {
+    if (fs.existsSync(tmpApp)) {
+      try { fs.rmSync(tmpApp, { recursive: true, force: true }); } catch {}
+    }
     if (prevAppDir === undefined) delete process.env.ANTIGRAVITY_APP_DIR;
     else process.env.ANTIGRAVITY_APP_DIR = prevAppDir;
   }
@@ -154,7 +189,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] && path.basename(process.argv[1]) === 'macos-dual-track.mjs' && (import.meta.url === `file://${process.argv[1].replace(/\\/g, '/')}` || process.argv[1]?.endsWith('macos-dual-track.mjs'))) {
+if (isMainModule(import.meta.url)) {
   main().catch((err) => {
     console.error('❌ macOS 双轨执行失败:', err.message);
     process.exit(1);

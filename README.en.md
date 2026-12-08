@@ -19,7 +19,7 @@ Unlike one-off regex patchers, **Antigravity-CN** packages those lessons into a 
 - **Zero Account Risk & Offline-First**: Never reads OAuth credentials, switches accounts, or proxies traffic. The optional quota widget reads local cache by default and only refreshes upstream on manual click.
 - **Zero External Dependencies & 5,100+ Sharded Entries**: Powered by a zero-dependency `core/asar-lite.mjs` append-only patcher and pre-bundled single-file MCP server, automatically reusing the host `Antigravity` runtime (`ELECTRON_RUN_AS_NODE=1`).
 - **Full-Surface Localization & macOS Dual-Track**: Main-process shadow menu proxy for native context menus, Swarm `plugin://` subframe & Shadow DOM penetration, plus macOS `--launch-signed` (zero-patch notarized) / `--clone-app` dual-track launcher.
-- Strictly isolates chat messages, code blocks, editors, and terminals, backed by a **51-test adversarial review suite** and **SHA-256 block integrity verification**;
+- Strictly isolates chat messages, code blocks, editors, and terminals, backed by an **88-test adversarial & fault-injection suite** and **SHA-256 block integrity verification**;
 - Combines an **MCP App sidebar panel + `SessionStart` hook** to detect official updates and re-apply patches automatically, alongside a **0-Token dual-row quota progress bar** (Gemini / Claude) above Settings;
 - Pairs a live frontend bundle scanner (`/main.js`) with the bundled `antigravity-cn` Skill so localization evolves smoothly with every Antigravity release (verified on **Antigravity v2.38.0**).
 
@@ -41,7 +41,7 @@ Unlike one-off regex patchers, **Antigravity-CN** packages those lessons into a 
 - **Two-Layer On-Demand Dynamic Dictionary (0 Token Auto-Translate)**: Keeps `core/dictionary.json` lean and curated; clicking **「🚀 一键应用汉化」** scans installed plugins/`SKILL.md` and safely captured runtime UI misses, auto-translates them at 0 Token cost into `.data/user-dictionary.json`, and injects immediately.
 - **Auto-Sync on Client Updates**: When enabled, automatically checks on `SessionStart` or panel open whether an Antigravity update overwrote `app.asar`, re-injects the dictionary, and auto-translates any new strings.
 - **Dual-Row Quota Progress Bar**: Displays live remaining percentage and reset countdown for both **Gemini** and **Claude** right above the sidebar Settings button (reads local status RPC directly, 0 Token cost, manual `↻` refresh).
-- **Safe & Lossless**: `WeakMap`-tracked React node updates, `31/31` adversarial test checks, and exact SHA-256 restore against the current version's `app.asar.bak`.
+- **Safe & Lossless**: `WeakMap`-tracked React node updates, `88/88` adversarial & fault-injection checks, and exact SHA-256 restore against the current version's `app.asar.bak`.
 - **Native Skill Integration**: Send **`汉化antigravity`** in any conversation to trigger the bundled `antigravity-cn` Skill for AI-assisted dictionary refinement.
 
 ---
@@ -75,7 +75,7 @@ curl -fsSL https://raw.githubusercontent.com/MightyNight/Antigravity-CN/main/ins
 
 ### Method 2: Portable Release Package (No CLI Needed)
 
-1. Download `Antigravity-CN-v3.1.2.zip` from [**Latest Releases**](https://github.com/MightyNight/Antigravity-CN/releases/latest);
+1. Download `Antigravity-CN-v4.0.0.zip` from [**Latest Releases**](https://github.com/MightyNight/Antigravity-CN/releases/latest);
 2. Extract the archive and double-click **`一键安装.bat`** (auto-installs Node.js if missing, installs dependencies, and applies the initial patch);
 3. **Fully quit and restart Antigravity** (on Windows, right-click the system tray icon to quit first).
 

@@ -48,7 +48,16 @@ try {
     const src = path.join(rootDir, item);
     if (!fs.existsSync(src)) continue;
     const dst = path.join(stageRoot, item);
-    fs.cpSync(src, dst, { recursive: true });
+    fs.cpSync(src, dst, {
+      recursive: true,
+      filter: (srcPath) => {
+        const base = path.basename(srcPath);
+        if (base === '.data' || base === '.git' || base === 'node_modules') return false;
+        if (/\.(log|err|tmp|bak)$/i.test(base)) return false;
+        if (path.relative(rootDir, srcPath).replace(/\\/g, '/') === 'scripts/build-dict.mjs') return false;
+        return true;
+      },
+    });
   }
 
   if (process.platform === 'win32') {

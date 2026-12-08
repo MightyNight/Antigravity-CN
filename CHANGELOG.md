@@ -1,5 +1,22 @@
 # 更新日志 (Changelog)
 
+## v4.0.0 (2026-12-08)
+
+### 🛡️ 重大架构升级 — 零功能删减的安全原子底座、全边界兼容与去冗余精简
+- **安全与原子性底座全面加固**：
+  - 在 `core/paths.mjs` 统一沉淀 `readJsonSafe`（损坏 JSON 自动 `.corrupt.<ts>` 留档回退）、`writeJsonAtomic`（同目录临时文件 + `renameSync`）、`replaceFileAtomic`（`EBUSY/EPERM` 指数退避重试 + Windows 宿主占用保护降级校验）、跨进程文件锁 `withFileLock`（`.data/inject.lock`）；
+  - `core/asar-lite.mjs` 新增 Header 长度/64MB 上限/越界防护、路径穿越与原型键拦截、`writeFullSync` + `fsyncSync`、`computeAsarHeaderSha256` 纯 Header JSON 哈希；移除未使用的 `extractAll`；
+  - `core/inject.mjs` 与 `core/restore.mjs` 强化四标记纯净度判定 (`isAsarPristine`)、原子备份与完整性校验、`backup-meta.json` 损坏拒绝放行、`/`→`\u002f` 边界防逃逸、`__proto__` 原型污染隔离与 `state.json` `null` 崩溃修复；
+  - `scripts/check-update.mjs` 强制 `SHA256SUMS.txt` 精确校验、过滤 ZIP 符号链接、更新前快照回滚与多级解压降级；`install.ps1` 修复语法断裂并补齐 `.data/` 保留、Node `.msi` SHA-256 与 Authenticode 签名校验；`scripts/pack-release.mjs` 自动过滤 `.data`/`*.log`/`*.err`/`*.bak` 与维护者专用脚本。
+- **全场景跨平台兼容与优雅降级**：
+  - `core/runtime-engine.js` 新增顶层 `try/catch` 防白屏、`setTimeout(..., 0)` 真宏任务时间切片、配置变更异步广播 (`agy-cn:config-changed`)、Shadow DOM 热切重译与游离节点/缓存上限裁剪、Token 栏差量复用防抖动与分屏防串号、额度卡片拉宽即恢复显示、LanguageServer RPC 8s 超时与连续失败指数退避熔断；
+  - `server/i18n-core.mjs` 彻底修复 macOS/Linux 无系统 Node 复用 Electron 时的冷重启自杀 Bug（枚举 PID 严格排除 `process.pid`）、Windows 重启互斥锁与三级进程探针降级、WMI 环境变量传参、`SystemRoot` 动态适配及 VBS UTF-16 LE BOM 兼容与自删；
+  - `core/macos-dual-track.mjs` 修复 `ElectronAsarIntegrity` 纯 Header SHA-256 计算、`CFBundleExecutable` 动态解析、`Target.getTargets` 首帧补注与原子克隆；`core/inject.mjs` 改用纯内存 `vm.Script` 语法校验并默认阻断已开启完整性 Fuse 的 macOS 官方包覆盖。
+- **等价去冗余精简与翻译质检升级**：
+  - 彻底移除已废弃的 `@electron/asar` 依赖（净减 9 个传递包），将 `core/proper-nouns.mjs` 作为单一真相源构建期直注运行时引擎，消除死代码与重复逻辑；
+  - 补全运行期漏词（`Free`、`Send feedback or report a problem.`、`New Window`）与 15 条内置/插件技能前缀，新增 9 款主题专有名词保护（`Catppuccin`、`Everforest`、`Vesper`、`Arlo` 等），核心分片词库与 `core/dictionary.json` 保持 5,201 条 100% 一致；
+  - 新增 `core/review-faults.mjs` 沙箱故障注入与契约测试矩阵（支持 `--sandbox`），全量对抗性审查跃升至 **88/88** 全绿通过。
+
 ## v3.1.2 (2026-12-08)
 
 ### 🐛 热修复 — 彻底解决点击重启“只退不启”的时序竞态与 WMI 脚本静默失效

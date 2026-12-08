@@ -1,8 +1,8 @@
 import fs from 'fs';
 import path from 'path';
-import { pathToFileURL } from 'url';
-import { resolvePaths } from './paths.mjs';
+import { resolvePaths, readJsonSafe, writeJsonAtomic, isMainModule } from './paths.mjs';
 import { isNonTranslatableProperNoun } from './proper-nouns.mjs';
+import { sanitizeDictionary, sanitizeSkillPrefixes } from './dict-loader.mjs';
 
 const PROTECTED_PATTERNS = [
   /https?:\/\/[^\s)"']+/g,
@@ -75,18 +75,9 @@ export async function translateEnToZh(text) {
   return null;
 }
 
-function readJsonSafe(filePath, fallback) {
-  try {
-    if (fs.existsSync(filePath)) {
-      return JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    }
-  } catch {}
-  return fallback;
-}
-
 export async function autoTranslateUntranslated(dataDirArg, { maxItems = 50 } = {}) {
   const paths = resolvePaths(dataDirArg);
-  const report = readJsonSafe(paths.reportFile, null);
+  const report = readJsonSafe(paths.reportFile, null, { expectType: 'object' });
   if (!report) {
     console.log('ℹ️ 暂无扫描报告，跳过自动补译。');
     return { translatedCount: 0, failedCount: 0, totalAttempted: 0, details: [] };
@@ -104,15 +95,17 @@ export async function autoTranslateUntranslated(dataDirArg, { maxItems = 50 } = 
     return { translatedCount: 0, failedCount: 0, totalAttempted: 0, details: [] };
   }
 
-  const rawUserDict = readJsonSafe(paths.userDictFile, {});
-  const userDict = {};
-  for (const [k, v] of Object.entries(rawUserDict)) {
+  const rawUserDict = readJsonSafe(paths.userDictFile, {}, { backupCorrupt: true, expectType: 'object' });
+  const userDict = Object.create(null);
+  for (const [k, v] of Object.entries(sanitizeDictionary(rawUserDict))) {
     if (!isNonTranslatableProperNoun(k)) userDict[k] = v;
   }
-  const userSkills = readJsonSafe(paths.userSkillPrefixesFile, []);
-  const coreDict = readJsonSafe(path.join(paths.coreDir, 'dictionary.json'), {});
-  const coreSkills = readJsonSafe(path.join(paths.coreDir, 'skill-prefixes.json'), []);
-  const corePrefixSet = new Set(Array.isArray(coreSkills) ? coreSkills.map((s) => s.prefix) : []);
+  const userSkills = sanitizeSkillPrefixes(
+    readJsonSafe(paths.userSkillPrefixesFile, [], { backupCorrupt: true, expectType: 'array' })
+  );
+  const coreDict = sanitizeDictionary(readJsonSafe(path.join(paths.coreDir, 'dictionary.json'), {}, { expectType: 'object' }));
+  const coreSkills = sanitizeSkillPrefixes(readJsonSafe(path.join(paths.coreDir, 'skill-prefixes.json'), [], { expectType: 'array' }));
+  const corePrefixSet = new Set(coreSkills.map((s) => s.prefix));
 
   let translatedCount = 0;
   let failedCount = 0;
@@ -160,17 +153,15 @@ export async function autoTranslateUntranslated(dataDirArg, { maxItems = 50 } = 
     }
   }
 
-  fs.writeFileSync(paths.userDictFile, JSON.stringify(userDict, null, 2) + '\n', 'utf8');
-  fs.writeFileSync(paths.userSkillPrefixesFile, JSON.stringify(userSkills, null, 2) + '\n', 'utf8');
+  writeJsonAtomic(paths.userDictFile, userDict);
+  writeJsonAtomic(paths.userSkillPrefixesFile, userSkills);
 
   // Prune translated items from runtime-missed.json
   try {
     if (fs.existsSync(paths.runtimeMissedFile)) {
-      const missed = readJsonSafe(paths.runtimeMissedFile, []);
-      if (Array.isArray(missed)) {
-        const remaining = missed.filter((m) => !Object.prototype.hasOwnProperty.call(userDict, m));
-        fs.writeFileSync(paths.runtimeMissedFile, JSON.stringify(remaining, null, 2), 'utf8');
-      }
+      const missed = readJsonSafe(paths.runtimeMissedFile, [], { backupCorrupt: true, expectType: 'array' });
+      const remaining = missed.filter((m) => typeof m === 'string' && !Object.prototype.hasOwnProperty.call(userDict, m));
+      writeJsonAtomic(paths.runtimeMissedFile, remaining);
     }
   } catch {}
 
@@ -225,55 +216,55 @@ export async function syncCloudDictionary(dataDirArg) {
 
   const dictPath = path.join(paths.coreDir, 'dictionary.json');
   const skillsPath = path.join(paths.coreDir, 'skill-prefixes.json');
-  const localDict = readJsonSafe(dictPath, {});
-  const localSkills = readJsonSafe(skillsPath, []);
+  const localDict = sanitizeDictionary(readJsonSafe(dictPath, {}, { expectType: 'object' }));
+  const localSkills = sanitizeSkillPrefixes(readJsonSafe(skillsPath, [], { expectType: 'array' }));
+  const cleanRemoteDict = sanitizeDictionary(remoteDict);
+  const cleanRemoteSkills = sanitizeSkillPrefixes(remoteSkills);
 
   let addedCoreCount = 0;
-  const mergedCoreDict = { ...localDict };
-  for (const [k, v] of Object.entries(remoteDict)) {
+  const mergedCoreDict = Object.assign(Object.create(null), localDict);
+  for (const [k, v] of Object.entries(cleanRemoteDict)) {
     if (!Object.prototype.hasOwnProperty.call(mergedCoreDict, k)) addedCoreCount++;
     mergedCoreDict[k] = v;
   }
 
   const skillMap = new Map();
   for (const s of localSkills) {
-    if (s && s.prefix && s.chinese) skillMap.set(s.prefix, s.chinese);
+    skillMap.set(s.prefix, s.chinese);
   }
-  for (const s of remoteSkills) {
-    if (s && s.prefix && s.chinese) {
-      if (!skillMap.has(s.prefix)) addedCoreCount++;
-      skillMap.set(s.prefix, s.chinese);
-    }
+  for (const s of cleanRemoteSkills) {
+    if (!skillMap.has(s.prefix)) addedCoreCount++;
+    skillMap.set(s.prefix, s.chinese);
   }
   const mergedCoreSkills = Array.from(skillMap.entries()).map(([prefix, chinese]) => ({ prefix, chinese }));
 
-  fs.writeFileSync(dictPath, JSON.stringify(mergedCoreDict, null, 2) + '\n', 'utf8');
-  fs.writeFileSync(skillsPath, JSON.stringify(mergedCoreSkills, null, 2) + '\n', 'utf8');
+  writeJsonAtomic(dictPath, mergedCoreDict);
+  writeJsonAtomic(skillsPath, mergedCoreSkills);
 
   // Auto-prune user incremental entries now covered by core
   let prunedUserCount = 0;
-  const userDict = readJsonSafe(paths.userDictFile, {});
-  const nextUserDict = {};
+  const userDict = sanitizeDictionary(readJsonSafe(paths.userDictFile, {}, { backupCorrupt: true, expectType: 'object' }));
+  const nextUserDict = Object.create(null);
   for (const [k, v] of Object.entries(userDict)) {
     if (Object.prototype.hasOwnProperty.call(mergedCoreDict, k)) prunedUserCount++;
     else nextUserDict[k] = v;
   }
-  fs.writeFileSync(paths.userDictFile, JSON.stringify(nextUserDict, null, 2) + '\n', 'utf8');
+  writeJsonAtomic(paths.userDictFile, nextUserDict);
 
-  const userSkills = readJsonSafe(paths.userSkillPrefixesFile, []);
+  const userSkills = sanitizeSkillPrefixes(readJsonSafe(paths.userSkillPrefixesFile, [], { backupCorrupt: true, expectType: 'array' }));
   const nextUserSkills = [];
   for (const s of userSkills) {
-    if (s && s.prefix && skillMap.has(s.prefix)) prunedUserCount++;
-    else if (s && s.prefix && s.chinese) nextUserSkills.push(s);
+    if (skillMap.has(s.prefix)) prunedUserCount++;
+    else nextUserSkills.push(s);
   }
-  fs.writeFileSync(paths.userSkillPrefixesFile, JSON.stringify(nextUserSkills, null, 2) + '\n', 'utf8');
+  writeJsonAtomic(paths.userSkillPrefixesFile, nextUserSkills);
 
   const msg = `已从 ${usedMirror} 同步云端核心词库（新增/更新 ${addedCoreCount} 条，自动清理重复用户增量 ${prunedUserCount} 条）。`;
   console.log('✅ ' + msg);
   return { ok: true, source: usedMirror, addedCoreCount, prunedUserCount, message: msg };
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (isMainModule(import.meta.url)) {
   const isSyncCloud = process.argv.includes('--sync-cloud');
   const runner = isSyncCloud ? syncCloudDictionary : autoTranslateUntranslated;
   runner()

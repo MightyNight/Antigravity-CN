@@ -44,7 +44,7 @@ interface StatusData {
   scriptsExist: boolean;
 }
 
-const app = new App({ name: 'Antigravity-CN', version: '3.1.2' }, {});
+const app = new App({ name: 'Antigravity-CN', version: '4.0.0' }, {});
 
 let currentStatus: StatusData | null = null;
 let isBusy = false;
@@ -95,12 +95,9 @@ function renderStatus(status: StatusData) {
   if (!status.scriptsExist) {
     badge.textContent = '⚠️ 缺少引擎';
     badge.className = 'badge badge-danger';
-  } else if (status.isInjected && !status.needsReinject) {
+  } else if (status.isInjected) {
     badge.textContent = status.enableTranslation === false ? '🌐 英文对照中' : '✅ 已汉化';
     badge.className = status.enableTranslation === false ? 'badge badge-warning' : 'badge badge-success';
-  } else if (status.isInjected && status.needsReinject) {
-    badge.textContent = '🔄 待重注';
-    badge.className = 'badge badge-warning';
   } else {
     badge.textContent = '🌐 英文原版';
     badge.className = 'badge badge-warning';
@@ -346,7 +343,12 @@ app.onhostcontextchanged = (ctx) => {
 
 async function main() {
   bindEvents();
-  await app.connect();
+  try {
+    await app.connect();
+  } catch (err) {
+    setLog(`连接宿主面板失败: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
   const ctx = app.getHostContext();
   if (ctx?.theme) applyDocumentTheme(ctx.theme);
   if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);

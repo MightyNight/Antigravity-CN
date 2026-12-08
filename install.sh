@@ -33,11 +33,11 @@ if [ "$NODE_OK" -eq 0 ]; then
   if [ -x "/Applications/Antigravity.app/Contents/MacOS/Electron" ]; then
     export ELECTRON_RUN_AS_NODE=1
     RUNTIME_CMD="/Applications/Antigravity.app/Contents/MacOS/Electron"
-    echo "[1/4] 未检测到系统 Node>=18，已自动复用 Antigravity 内置 Electron 运行时！"
+    echo "[1/4] 未检测到系统 Node>=18，已自动复用 Antigravity 内置运行时（静态汉化可生效，MCP 控制中心与自动同步 Hook 需 Node >= 18）！"
   elif [ -x "/opt/Antigravity/antigravity" ]; then
     export ELECTRON_RUN_AS_NODE=1
     RUNTIME_CMD="/opt/Antigravity/antigravity"
-    echo "[1/4] 未检测到系统 Node>=18，已自动复用 Antigravity 内置运行时！"
+    echo "[1/4] 未检测到系统 Node>=18，已自动复用 Antigravity 内置运行时（静态汉化可生效，MCP 控制中心与自动同步 Hook 需 Node >= 18）！"
   else
     install_node_prompt
     echo "[1/4] Node.js 检测通过: $(node -v)"
@@ -47,6 +47,19 @@ fi
 PLUGINS_ROOT="${HOME}/.gemini/config/plugins"
 TARGET_DIR="${PLUGINS_ROOT}/Antigravity-CN"
 mkdir -p "$PLUGINS_ROOT"
+
+DATA_BACKUP=""
+cleanup_tmp() {
+  [ -n "${DATA_BACKUP:-}" ] && rm -rf "$DATA_BACKUP" || true
+  [ -n "${TMP_TAR:-}" ] && rm -rf "$TMP_TAR" || true
+  [ -n "${TMP_DIR:-}" ] && rm -rf "$TMP_DIR" || true
+}
+trap cleanup_tmp EXIT
+
+if [ -d "${TARGET_DIR}/.data" ]; then
+  DATA_BACKUP="$(mktemp -d -t antigravity-cn-data.XXXXXX)"
+  cp -a "${TARGET_DIR}/.data/." "$DATA_BACKUP/"
+fi
 
 echo "[2/4] 正在拉取 Antigravity-CN 最新版本..."
 if command -v git >/dev/null 2>&1; then
@@ -59,16 +72,23 @@ if command -v git >/dev/null 2>&1; then
 else
   TMP_TAR="$(mktemp -t antigravity-cn.XXXXXX.tar.gz)"
   TMP_DIR="$(mktemp -d -t antigravity-cn-extract.XXXXXX)"
-  curl -fsSL "https://github.com/MightyNight/Antigravity-CN/archive/refs/heads/main.tar.gz" -o "$TMP_TAR"
+  curl -fsSL --connect-timeout 15 --max-time 60 "https://github.com/MightyNight/Antigravity-CN/archive/refs/heads/main.tar.gz" -o "$TMP_TAR"
   tar -xzf "$TMP_TAR" -C "$TMP_DIR"
   rm -rf "$TARGET_DIR"
   mv "${TMP_DIR}"/Antigravity-CN-* "$TARGET_DIR"
-  rm -rf "$TMP_TAR" "$TMP_DIR"
+fi
+
+if [ -n "$DATA_BACKUP" ] && [ -d "$DATA_BACKUP" ]; then
+  mkdir -p "${TARGET_DIR}/.data"
+  cp -a "$DATA_BACKUP/." "${TARGET_DIR}/.data/"
 fi
 
 cd "$TARGET_DIR"
 if [ -f "app/dist/panel.html" ] && [ -f "server/dist/server.mjs" ]; then
   echo "[3/4] 检测到预打包零依赖运行包，跳过 npm install！"
+elif [ "$NODE_OK" -eq 0 ] && ! command -v npm >/dev/null 2>&1; then
+  echo "[错误] 缺少预打包产物 app/dist/panel.html 或 server/dist/server.mjs，且未检测到 npm，请先安装 Node.js >= 18。"
+  exit 1
 else
   echo "[3/4] 正在安装插件依赖..."
   if ! npm install --no-audit --no-fund; then

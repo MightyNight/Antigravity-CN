@@ -2,12 +2,10 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import vm from 'vm';
-import { pathToFileURL } from 'url';
 import * as asar from './asar-lite.mjs';
-import { resolvePaths } from './paths.mjs';
+import { resolvePaths, readJsonSafe, writeJsonAtomic, isMainModule } from './paths.mjs';
 import { buildInjectionCode } from './inject.mjs';
 import { isNonTranslatableProperNoun } from './proper-nouns.mjs';
-import { loadCoreDictionary } from './dict-loader.mjs';
 
 function parseSkillDescription(markdownText) {
   const fmMatch = markdownText.match(/^---\r?\n([\s\S]*?)\r?\n---/);
@@ -39,14 +37,14 @@ function parseSkillDescription(markdownText) {
   return null;
 }
 
-function collectSkillFiles(dir, out = []) {
-  if (!fs.existsSync(dir)) return out;
+function collectSkillFiles(dir, out = [], depth = 0) {
+  if (depth > 8 || !fs.existsSync(dir)) return out;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      collectSkillFiles(full, out);
-    } else if (entry.name === 'SKILL.md') {
+      collectSkillFiles(full, out, depth + 1);
+    } else if (entry.isFile() && entry.name === 'SKILL.md') {
       out.push(full);
     }
   }
@@ -56,6 +54,7 @@ function collectSkillFiles(dir, out = []) {
 function loadTranslateText(coreDir, dataDir) {
   const injectionCode = buildInjectionCode(coreDir, dataDir);
   const sandbox = {
+    globalThis: { __AGY_CN_EXPORT_ONLY__: true },
     document: { documentElement: {}, body: {} },
     MutationObserver: class { observe() {} disconnect() {} },
     console,
@@ -90,14 +89,19 @@ function isCleanUiCandidate(s) {
 }
 
 async function fetchLiveMainBundle() {
-  const addr = process.env.ANTIGRAVITY_LS_ADDRESS || 'localhost:5387';
+  const addr = String(process.env.ANTIGRAVITY_LS_ADDRESS || 'localhost:5387').trim();
+  if (!/^(?:localhost|127\.0\.0\.1|\[::1\]):\d{1,5}$/.test(addr)) {
+    return null;
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
     const res = await fetch(`http://${addr}/main.js`, { signal: controller.signal });
     if (!res.ok) return null;
+    const cl = Number(res.headers?.get?.('content-length') || 0);
+    if (cl > 50 * 1024 * 1024) return null;
     const text = await res.text();
-    if (!text || text.length < 100000) return null;
+    if (!text || text.length < 100000 || text.length > 50 * 1024 * 1024) return null;
     return text;
   } catch {
     return null;
@@ -205,17 +209,13 @@ export async function scanUntranslated(dataDirArg, options = {}) {
 
   // (C) 合并运行期精准捕获的 UI 漏词 (.data/runtime-missed.json)
   let runtimeMissedRaw = [];
-  try {
-    if (fs.existsSync(paths.runtimeMissedFile)) {
-      const parsed = JSON.parse(fs.readFileSync(paths.runtimeMissedFile, 'utf8'));
-      if (Array.isArray(parsed)) {
-        runtimeMissedRaw = parsed.filter((s) => typeof s === 'string' && s.trim());
-        for (const item of runtimeMissedRaw) {
-          addCandidate(item, 'runtime');
-        }
-      }
+  const parsedMissed = readJsonSafe(paths.runtimeMissedFile, [], { backupCorrupt: true, expectType: 'array' });
+  if (Array.isArray(parsedMissed)) {
+    runtimeMissedRaw = parsedMissed.filter((s) => typeof s === 'string' && s.trim());
+    for (const item of runtimeMissedRaw) {
+      addCandidate(item, 'runtime');
     }
-  } catch {}
+  }
 
   // (D) 仅在 --deep 模式下深度扫描实时 React 前端主包 (/main.js)
   let liveBundleScanned = false;
@@ -260,12 +260,12 @@ export async function scanUntranslated(dataDirArg, options = {}) {
 
   console.log('[4/4] 正在对比分析未翻译词条...');
   const untranslatedItems = [];
-  const translated = [];
+  let translatedCount = 0;
   const stillMissedRuntime = [];
 
   candidateMap.forEach((source, text) => {
     if (/[\u4e00-\u9fa5]/.test(text) && !/[a-zA-Z]{3,}\s+[a-zA-Z]{3,}\s+[a-zA-Z]{3,}/.test(text)) {
-      translated.push({ original: text, translated: text });
+      translatedCount++;
       return;
     }
     const res = translateText(text);
@@ -275,7 +275,7 @@ export async function scanUntranslated(dataDirArg, options = {}) {
         if (source === 'runtime') stillMissedRuntime.push(text);
       }
     } else {
-      translated.push({ original: text, translated: res });
+      translatedCount++;
     }
   });
 
@@ -285,7 +285,7 @@ export async function scanUntranslated(dataDirArg, options = {}) {
       const remaining = runtimeMissedRaw.filter(
         (item) => !isNonTranslatableProperNoun(item) && translateText(item) === item
       );
-      fs.writeFileSync(paths.runtimeMissedFile, JSON.stringify(remaining, null, 2), 'utf8');
+      writeJsonAtomic(paths.runtimeMissedFile, remaining);
     } catch {}
   }
 
@@ -297,14 +297,14 @@ export async function scanUntranslated(dataDirArg, options = {}) {
     liveBundleScanned,
     liveBundleSizeMB,
     totalCandidates: candidateMap.size,
-    translatedCount: translated.length,
+    translatedCount,
     untranslatedCount: untranslatedList.length,
     runtimeMissedCount: stillMissedRuntime.length,
     untranslatedList,
     untranslatedItems,
   };
 
-  fs.writeFileSync(paths.reportFile, JSON.stringify(report, null, 2), 'utf8');
+  writeJsonAtomic(paths.reportFile, report);
 
   console.log('\n====================================================');
   console.log('✅ 扫描分析完成！');
@@ -325,7 +325,7 @@ export async function scanUntranslated(dataDirArg, options = {}) {
   return report;
 }
 
-if (process.argv[1] && path.basename(process.argv[1]) === 'scan.mjs' && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (isMainModule(import.meta.url)) {
   scanUntranslated().catch((err) => {
     console.error('❌ 扫描失败:', err);
     process.exit(1);

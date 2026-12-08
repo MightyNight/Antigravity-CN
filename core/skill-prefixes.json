@@ -110,5 +110,49 @@
   {
     "prefix": "Search tool for modern web development best practices",
     "chinese": "现代 Web 前端开发最佳实践检索工具。涵盖现代化 HTML/CSS/JS、弹窗对话框 Popover、滚动驱动动画、核心 Web 指标优化、Passkeys、WebAssembly 等前沿 Web API 规范。"
+  },
+  {
+    "prefix": "(Preview & Quota Heavy) Run a swarm:",
+    "chinese": "（预览版・高额度消耗）启动智能体蜂群（Swarm）：多个智能体在同一任务上并行协作，各自拥有独立对话并通过共享消息板协同工作。"
+  },
+  {
+    "prefix": "Automatically migrate legacy workflows to modern skills",
+    "chinese": "自动将全局与工作区配置中的旧版工作流（Workflows）迁移为新版技能（Skills），创建 SKILL.md 并安全归档旧文件。"
+  },
+  {
+    "prefix": "Browse, search, and manage Google Drive files and folders",
+    "chinese": "浏览、搜索与管理 Google Drive 云端硬盘文件及文件夹，支持查找、下载、上传、导出与权限管理。"
+  },
+  {
+    "prefix": "Build and publish Chrome Extensions using Manifest V3",
+    "chinese": "使用 Manifest V3 最佳实践构建与发布 Chrome 浏览器扩展程序，支持弹出页、侧边栏、内容脚本与商店审核发布。"
+  },
+  {
+    "prefix": "Comprehensive guide and reference for the Antigravity Customization",
+    "chinese": "Antigravity 定制化系统综合指南与参考：说明加载优先级、发现机制，并指导创建 Skills、Rules、Plugins、Hooks 与 MCP 服务。"
+  },
+  {
+    "prefix": "Design, implement, and debug autonomous AI agents and multi-agent",
+    "chinese": "使用 Google Antigravity (AGY) SDK 设计、实现与调试自主 AI 智能体及多智能体系统。"
+  },
+  {
+    "prefix": "Discover UI plugin panels relevant to the current task",
+    "chinese": "发现与当前任务相关的 UI 插件面板，并在对话中提供一键打开（切换）侧边栏面板的快捷按钮。"
+  },
+  {
+    "prefix": "How to render rich interactive HTML widgets inline in the chat",
+    "chinese": "如何在对话中内联或作为独立产物渲染丰富的交互式 HTML 组件（图表、数据可视化、交互控件与演示引导）。"
+  },
+  {
+    "prefix": "How to write and run a dynamic workflow script with the `run_workflow`",
+    "chinese": "如何使用 `run_workflow` 工具编写和运行动态工作流 Python 脚本，通过 agent/parallel/pipeline/phase 编排多智能体任务。"
+  },
+  {
+    "prefix": "Manage local Antigravity conversations programmatically over HTTP+JSON",
+    "chinese": "通过 HTTP+JSON 以编程方式管理本地 Antigravity 对话：创建、列表、重命名、归档、置顶、星标、标签与删除对话。"
+  },
+  {
+    "prefix": "Migrates the user's MCP servers, skills, slash commands, subagents",
+    "chinese": "将用户来自其他编码智能体（Claude Code、Codex、Cursor、Gemini CLI）的 MCP 服务、技能、斜杠指令、子智能体与规则迁移至 Antigravity 插件。"
   }
 ]

@@ -1,24 +1,37 @@
 import fs from 'fs';
 import path from 'path';
 import vm from 'vm';
-import crypto from 'crypto';
 import { execFileSync, spawn } from 'child_process';
 import { pathToFileURL } from 'url';
 import * as asar from './asar-lite.mjs';
 import { resolvePaths } from './paths.mjs';
 import { loadCoreDictionary } from './dict-loader.mjs';
-import { INJECTION_START, INJECTION_END, injectTranslation } from './inject.mjs';
+import { INJECTION_START, INJECTION_END, injectTranslation, computeFileSha256 } from './inject.mjs';
 import { restoreEnglish, canRestoreFromBackup } from './restore.mjs';
 import { buildWindowsRestartHelperCjs } from '../server/i18n-core.mjs';
+import { runFaultAndContractTests, createTempSandbox, createSyntheticAsar, withEnv } from './review-faults.mjs';
 
-export async function runReview(dataDirArg) {
-  const paths = resolvePaths(dataDirArg);
+export async function runReview(dataDirArg, options = {}) {
+  const useSandbox = Boolean(options.sandbox || process.argv.includes('--sandbox'));
+  let sandboxHandle = null;
+  let paths = resolvePaths(dataDirArg);
+  if (useSandbox || !fs.existsSync(paths.asarFile)) {
+    sandboxHandle = createTempSandbox('agy-review-');
+    createSyntheticAsar(sandboxHandle.asarFile);
+    await withEnv({ ANTIGRAVITY_APP_DIR: sandboxHandle.appDir, ANTIGRAVITY_I18N_DATA_DIR: sandboxHandle.dataDir }, async () => {
+      await injectTranslation(sandboxHandle.dataDir);
+    });
+    paths = resolvePaths(sandboxHandle.dataDir);
+    paths.asarFile = sandboxHandle.asarFile;
+    paths.backupFile = sandboxHandle.backupFile;
+    paths.appDir = sandboxHandle.appDir;
+    paths.resourcesDir = sandboxHandle.resourcesDir;
+  }
 
   console.log('========================================================');
   console.log('         Antigravity 汉化全量对抗性审查 (Adversarial Review)');
   console.log('========================================================\n');
 
-  asar.uncacheAll();
   const preloadContent = asar.extractFile(paths.asarFile, 'dist/preload.js').toString('utf8');
   if (!preloadContent.includes(INJECTION_START)) {
     console.error('❌ 未在 app.asar 中找到汉化注入标记！');
@@ -662,19 +675,18 @@ this.aggregateGeneratorMetadata = aggregateGenMetaFunc;
       tokBatch2.lastContextTokens === 5200
   );
 
-  const ipcBridgeSrc = asar.extractFile(paths.asarFile, 'dist/ipcHandlers.js').toString('utf8');
   assert(
     '主进程 dist/ipcHandlers.js 已注入原生 app.quit() 冷重启信号桥且无 relaunch 锁竞争',
-    ipcBridgeSrc.includes('restart-request.json') &&
-      ipcBridgeSrc.includes('appMod.quit()') &&
-      !ipcBridgeSrc.includes('appMod.relaunch()')
+    ipcJsText.includes('restart-request.json') &&
+      ipcJsText.includes('appMod.quit()') &&
+      !ipcJsText.includes('appMod.relaunch()')
   );
 
   const i18nCoreSrc = fs.readFileSync(path.join(paths.pluginRoot, 'server', 'i18n-core.mjs'), 'utf8');
   assert(
     'scheduleRestart 使用 WMI node.exe 守护重启、含就绪握手与 explorer 兜底且无 /T 自杀参数',
     i18nCoreSrc.includes('Win32_Process') &&
-      i18nCoreSrc.includes('restart-helper.cjs') &&
+      (i18nCoreSrc.includes('restart-helper.cjs') || i18nCoreSrc.includes('restart-helper-${nonce}.cjs')) &&
       i18nCoreSrc.includes('NONCE=') &&
       i18nCoreSrc.includes('explorer.exe') &&
       i18nCoreSrc.includes('delete cleanEnv.ELECTRON_RUN_AS_NODE') &&
@@ -700,25 +712,33 @@ this.aggregateGeneratorMetadata = aggregateGenMetaFunc;
   // 6. 往返无损测试（与当前官方备份 app.asar.bak 校验 SHA256）
   console.log('\n【对抗性审查 6】一键还原与重编译往返无损测试 (Round-trip Test)');
   const origLog = console.log;
-  console.log = () => {};
-  try {
-    await restoreEnglish(dataDirArg);
-  } finally {
-    console.log = origLog;
+  const runRoundTrip = async () => {
+    const rtDataDir = sandboxHandle ? sandboxHandle.dataDir : dataDirArg;
+    console.log = () => {};
+    try {
+      await restoreEnglish(rtDataDir);
+    } finally {
+      console.log = origLog;
+    }
+
+    const restoredHash = computeFileSha256(paths.asarFile);
+    const officialHash = computeFileSha256(paths.backupFile);
+    assert('restore.mjs 还原后与当前官方原版备份 SHA256 100% 一致', restoredHash === officialHash);
+
+    console.log = () => {};
+    try {
+      await injectTranslation(rtDataDir);
+    } finally {
+      console.log = origLog;
+    }
+  };
+
+  if (sandboxHandle) {
+    await withEnv({ ANTIGRAVITY_APP_DIR: sandboxHandle.appDir, ANTIGRAVITY_I18N_DATA_DIR: sandboxHandle.dataDir }, runRoundTrip);
+  } else {
+    await runRoundTrip();
   }
 
-  const restoredHash = crypto.createHash('sha256').update(fs.readFileSync(paths.asarFile)).digest('hex');
-  const officialHash = crypto.createHash('sha256').update(fs.readFileSync(paths.backupFile)).digest('hex');
-  assert('restore.mjs 还原后与当前官方原版备份 SHA256 100% 一致', restoredHash === officialHash);
-
-  console.log = () => {};
-  try {
-    await injectTranslation(dataDirArg);
-  } finally {
-    console.log = origLog;
-  }
-
-  asar.uncacheAll();
   const repackedPreload = asar.extractFile(paths.asarFile, 'dist/preload.js').toString('utf8');
   assert('重新注入后汉化引擎正常加载且完整存在', repackedPreload.includes(INJECTION_START));
 
@@ -834,6 +854,11 @@ this.aggregateGeneratorMetadata = aggregateGenMetaFunc;
         parsedStatus.pluginVersion === pluginPkg.version
       )
     );
+  }
+
+  await runFaultAndContractTests({ assert, paths });
+  if (sandboxHandle) {
+    sandboxHandle.cleanup();
   }
 
   console.log('\n========================================================');
