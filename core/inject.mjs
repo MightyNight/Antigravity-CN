@@ -5,12 +5,11 @@ import crypto from 'crypto';
 import { execFileSync } from 'child_process';
 import { pathToFileURL } from 'url';
 import * as asar from './asar-lite.mjs';
-import { resolvePaths, readAppVersion } from './paths.mjs';
+import { resolvePaths, readAppVersion, INJECTION_START, INJECTION_END } from './paths.mjs';
 import { isNonTranslatableProperNoun } from './proper-nouns.mjs';
 import { loadCoreDictionary } from './dict-loader.mjs';
 
-export const INJECTION_START = '// --- Antigravity Translation Injection ---';
-export const INJECTION_END = '// --- End Injection ---';
+export { INJECTION_START, INJECTION_END };
 
 export function resolveUnpackGlob(unpackedDir) {
   if (!fs.existsSync(unpackedDir)) return undefined;
@@ -243,6 +242,7 @@ const _menuI18n = {
 };
 function applyMenuTranslations(m) {
     if (!m || !m.items) return;
+    m.__agyCnTranslated = true;
     m.items.forEach(function(item) {
         if (item.label) {
             var cleanLabel = String(item.label).replace(/&/g, '');
@@ -348,22 +348,21 @@ function buildHostBridge(pluginRootPath) {
         }
         function cloneShadowMenu(menu) {
             if (!menu || !Array.isArray(menu.items) || !MenuMod || !MenuItemMod) return menu;
-            if (menu.__agyCnShadow) return menu;
+            if (menu.__agyCnShadow || menu.__agyCnTranslated) return menu;
             var shadow = new MenuMod();
             shadow.__agyCnShadow = true;
             for (var i = 0; i < menu.items.length; i++) {
                 var orig = menu.items[i];
-                var opts = {
-                    type: orig.type,
-                    role: orig.role,
-                    enabled: orig.enabled,
-                    visible: orig.visible,
-                    checked: orig.checked,
-                    accelerator: orig.accelerator,
-                    sublabel: orig.sublabel,
-                    toolTip: orig.toolTip,
-                    id: orig.id,
-                };
+                var opts = {};
+                if (orig.type !== undefined) opts.type = orig.type;
+                if (orig.role && !orig.submenu) opts.role = orig.role;
+                if (orig.enabled !== undefined) opts.enabled = orig.enabled;
+                if (orig.visible !== undefined) opts.visible = orig.visible;
+                if (orig.checked !== undefined) opts.checked = orig.checked;
+                if (orig.accelerator !== undefined) opts.accelerator = orig.accelerator;
+                if (orig.sublabel !== undefined) opts.sublabel = orig.sublabel;
+                if (orig.toolTip !== undefined) opts.toolTip = orig.toolTip;
+                if (orig.id !== undefined) opts.id = orig.id;
                 if (orig.label) opts.label = trMenuLabel(orig.label);
                 if (orig.submenu) opts.submenu = cloneShadowMenu(orig.submenu);
                 if (typeof orig.click === 'function' && !orig.role) {
@@ -576,6 +575,7 @@ export async function injectTranslation(dataDirArg) {
     let preloadContent = asar.extractFile(paths.asarFile, 'dist/preload.js').toString('utf8');
     const isAlreadyPatched = preloadContent.includes(INJECTION_START);
 
+    let baseAsar = paths.asarFile;
     if (!isAlreadyPatched) {
       console.log('[2/5] 检测到全新官方版本，正在备份原始 app.asar 为 app.asar.bak...');
       fs.copyFileSync(paths.asarFile, paths.backupFile);
@@ -588,13 +588,21 @@ export async function injectTranslation(dataDirArg) {
         'utf8'
       );
     } else {
-      console.log('[2/5] 检测到当前版本已含汉化，正在以纯净状态更新为最新词库...');
+      const curVer = readAsarPackageVersion(paths.asarFile);
+      const bakVer = fs.existsSync(paths.backupFile) ? readAsarPackageVersion(paths.backupFile) : null;
+      if (bakVer && curVer && bakVer === curVer) {
+        baseAsar = paths.backupFile;
+        preloadContent = asar.extractFile(baseAsar, 'dist/preload.js').toString('utf8');
+        console.log('[2/5] 检测到当前版本已含汉化，基于纯净备份 app.asar.bak 增量重构...');
+      } else {
+        console.log('[2/5] 检测到当前版本已含汉化，正在以纯净状态更新为最新词库...');
+      }
     }
 
     console.log('[3/5] 正在内存构建原生组件补丁与最新运行时引擎...');
-    const updates = patchNativeFilesMemory((rel) => asar.extractFile(paths.asarFile, rel), paths.pluginRoot);
+    const updates = patchNativeFilesMemory((rel) => asar.extractFile(baseAsar, rel), paths.pluginRoot);
 
-    if (isAlreadyPatched) {
+    if (preloadContent.includes(INJECTION_START)) {
       const stripRe = new RegExp(INJECTION_START + '[\\s\\S]*?' + INJECTION_END, 'g');
       preloadContent = preloadContent.replace(stripRe, '').trimEnd();
       console.log('      ✓ 已清除旧注入代码，准备注入增强引擎...');
@@ -619,7 +627,7 @@ export async function injectTranslation(dataDirArg) {
     }
 
     console.log('[5/5] 正在通过零依赖 Append-Only 引擎原子写入 app.asar...');
-    asar.patchAsarFiles(paths.asarFile, updates, tmpAsar);
+    asar.patchAsarFiles(baseAsar, updates, tmpAsar);
     const tmpStat = fs.statSync(tmpAsar);
     if (tmpStat.size < 1_000_000) {
       throw new Error(`生成的临时 app.asar 体积异常 (${tmpStat.size} bytes)，已中止替换！`);
@@ -672,7 +680,7 @@ export async function injectTranslation(dataDirArg) {
   }
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (process.argv[1] && path.basename(process.argv[1]) === 'inject.mjs' && pathToFileURL(process.argv[1]).href === import.meta.url) {
   injectTranslation().catch((err) => {
     console.error('❌ 汉化失败:', err);
     process.exit(1);

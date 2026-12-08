@@ -2,8 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import { execFileSync, spawn } from 'child_process';
 import * as asar from '../core/asar-lite.mjs';
-import { resolvePaths, readAppVersion } from '../core/paths.mjs';
-import { INJECTION_START } from '../core/inject.mjs';
+import { resolvePaths, readAppVersion, INJECTION_START } from '../core/paths.mjs';
+import { loadCoreDictionary } from '../core/dict-loader.mjs';
 
 export { resolvePaths };
 
@@ -94,7 +94,12 @@ export function getStatus(dataDirArg) {
     }
   };
 
-  const coreDictCount = countJsonEntries(path.join(paths.coreDir, 'dictionary.json'), false);
+  let coreDictCount = 0;
+  try {
+    coreDictCount = Object.keys(loadCoreDictionary(paths.coreDir)).length;
+  } catch {
+    coreDictCount = countJsonEntries(path.join(paths.coreDir, 'dictionary.json'), false);
+  }
   const userDictCount = countJsonEntries(paths.userDictFile, false);
   const userSkillCount = countJsonEntries(paths.userSkillPrefixesFile, true);
   const runtimeMissedCount = countJsonEntries(paths.runtimeMissedFile, true);

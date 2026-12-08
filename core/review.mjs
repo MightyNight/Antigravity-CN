@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import vm from 'vm';
 import crypto from 'crypto';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawn } from 'child_process';
 import { pathToFileURL } from 'url';
 import * as asar from './asar-lite.mjs';
 import { resolvePaths } from './paths.mjs';
@@ -654,6 +654,120 @@ this.matchTypedTemplates = matchTypedFunc;
   const repackedPreload = asar.extractFile(paths.asarFile, 'dist/preload.js').toString('utf8');
   assert('重新注入后汉化引擎正常加载且完整存在', repackedPreload.includes(INJECTION_START));
 
+  // 7. MCP Server stdio 启动与 hooks.json 结构烟雾测试
+  console.log('\n【对抗性审查 7】MCP Server Stdio 协议与 hooks.json 结构烟雾测试');
+  const hooksJsonPath = path.join(paths.pluginRoot, 'hooks.json');
+  const hooksObj = JSON.parse(fs.readFileSync(hooksJsonPath, 'utf8'));
+  let hooksSchemaValid = true;
+  for (const [, hookCfg] of Object.entries(hooksObj)) {
+    const arr = hookCfg && hookCfg.SessionStart;
+    if (!Array.isArray(arr) || arr.length === 0) {
+      hooksSchemaValid = false;
+      break;
+    }
+    for (const h of arr) {
+      if (!h || h.type !== 'command' || typeof h.command !== 'string' || !h.command.trim() || Array.isArray(h.hooks)) {
+        hooksSchemaValid = false;
+        break;
+      }
+    }
+  }
+  assert('hooks.json 符合 Antigravity 扁平 SessionStart 命令钩子格式', hooksSchemaValid);
+
+  const serverDistPath = path.join(paths.pluginRoot, 'server', 'dist', 'server.mjs');
+  const serverDistExists = fs.existsSync(serverDistPath);
+  assert('server/dist/server.mjs 单文件包已构建', serverDistExists);
+  if (serverDistExists) {
+    const serverCode = fs.readFileSync(serverDistPath, 'utf8');
+    assert('server/dist/server.mjs 未错误打包 core/inject.mjs', !serverCode.includes('async function injectTranslation'));
+
+    const pluginPkg = JSON.parse(fs.readFileSync(path.join(paths.pluginRoot, 'plugin.json'), 'utf8'));
+    const mcpSmoke = await new Promise((resolve) => {
+      const child = spawn(process.execPath, [serverDistPath], {
+        cwd: paths.pluginRoot,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let stdoutBuf = '';
+      let stderrBuf = '';
+      let initRes = null;
+      let statusRes = null;
+      let nonJsonLine = false;
+      const timer = setTimeout(() => {
+        try { child.kill(); } catch {}
+        resolve({ ok: false, reason: 'timeout', stdoutBuf, stderrBuf, nonJsonLine });
+      }, 10000);
+
+      child.stdout.on('data', (chunk) => {
+        stdoutBuf += chunk.toString('utf8');
+        const lines = stdoutBuf.split(/\r?\n/);
+        stdoutBuf = lines.pop() || '';
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          try {
+            const msg = JSON.parse(trimmed);
+            if (msg.id === 1 && !initRes) {
+              initRes = msg;
+              child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+              child.stdin.write(JSON.stringify({
+                jsonrpc: '2.0',
+                id: 2,
+                method: 'tools/call',
+                params: { name: 'get_status', arguments: {} },
+              }) + '\n');
+            } else if (msg.id === 2 && !statusRes) {
+              statusRes = msg;
+              clearTimeout(timer);
+              try { child.kill(); } catch {}
+              resolve({ ok: true, initRes, statusRes, stderrBuf, nonJsonLine });
+            }
+          } catch {
+            nonJsonLine = true;
+          }
+        }
+      });
+      child.stderr.on('data', (chunk) => { stderrBuf += chunk.toString('utf8'); });
+      child.on('error', (err) => {
+        clearTimeout(timer);
+        resolve({ ok: false, reason: err.message, stderrBuf, nonJsonLine });
+      });
+      child.on('exit', (code) => {
+        if (!statusRes) {
+          clearTimeout(timer);
+          resolve({ ok: false, reason: `exited_${code}`, stdoutBuf, stderrBuf, nonJsonLine });
+        }
+      });
+
+      child.stdin.write(JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2024-11-05',
+          capabilities: {},
+          clientInfo: { name: 'review-smoke', version: '1.0.0' },
+        },
+      }) + '\n');
+    });
+
+    assert('MCP Server Stdio initialize 返回纯净 JSON-RPC 握手', Boolean(mcpSmoke.ok && !mcpSmoke.nonJsonLine && mcpSmoke.initRes?.result?.serverInfo?.name === 'Antigravity-CN'));
+    let parsedStatus = null;
+    try {
+      const txt = mcpSmoke.statusRes?.result?.content?.find((c) => c.type === 'text')?.text;
+      if (txt) parsedStatus = JSON.parse(txt);
+    } catch {}
+    assert(
+      'MCP Server tools/call get_status 状态准确 (isInjected/coreDictCount>=5000/pluginVersion)',
+      Boolean(
+        parsedStatus &&
+        parsedStatus.isInjected === true &&
+        Number(parsedStatus.envHealth?.coreDictCount) >= 5000 &&
+        parsedStatus.scriptsExist === true &&
+        parsedStatus.pluginVersion === pluginPkg.version
+      )
+    );
+  }
+
   console.log('\n========================================================');
   console.log(`✨ 对抗性审查全部完成：通过 ${passedTests}/${totalTests} 项测试！`);
   console.log('========================================================\n');
@@ -664,7 +778,7 @@ this.matchTypedTemplates = matchTypedFunc;
   return { totalTests, passedTests };
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (process.argv[1] && path.basename(process.argv[1]) === 'review.mjs' && pathToFileURL(process.argv[1]).href === import.meta.url) {
   runReview().catch((err) => {
     console.error('❌ 对抗性审查异常:', err);
     process.exit(1);

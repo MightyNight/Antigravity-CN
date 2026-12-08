@@ -4,7 +4,23 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const PLUGIN_ROOT = path.resolve(__dirname, '..');
+
+function findPluginRoot(startDir) {
+  let dir = path.resolve(startDir);
+  for (let i = 0; i < 6; i++) {
+    if (fs.existsSync(path.join(dir, 'plugin.json'))) {
+      return dir;
+    }
+    const parent = path.dirname(dir);
+    if (!parent || parent === dir) break;
+    dir = parent;
+  }
+  return path.resolve(__dirname, '..');
+}
+
+export const PLUGIN_ROOT = findPluginRoot(__dirname);
+export const INJECTION_START = '// --- Antigravity Translation Injection ---';
+export const INJECTION_END = '// --- End Injection ---';
 
 function locateAppDir() {
   if (process.env.ANTIGRAVITY_APP_DIR && fs.existsSync(process.env.ANTIGRAVITY_APP_DIR)) {
@@ -48,7 +64,7 @@ export function resolvePaths(dataDirArg) {
 
   return {
     pluginRoot: PLUGIN_ROOT,
-    coreDir: __dirname,
+    coreDir: path.join(PLUGIN_ROOT, 'core'),
     appDir,
     resourcesDir,
     asarFile,

@@ -314,7 +314,7 @@
     function isProtectedContainer(elem) {
         if (!elem || elem.nodeType !== 1) return false;
         if (elem.isContentEditable) return true;
-        if (elem.closest && elem.closest('[contenteditable], [role="textbox"], [data-lexical-editor], .ProseMirror, [data-slate-editor]')) {
+        if (elem.closest && elem.closest('[contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"], [role="textbox"], [data-lexical-editor], .ProseMirror, [data-slate-editor]')) {
             return true;
         }
 
@@ -526,39 +526,44 @@
     }
 
     function translateElementAttributes(node) {
-        if (node.placeholder && hasLatinRe.test(node.placeholder)) {
-            const orig = node.placeholder;
-            const t = translateText(orig);
-            if (t !== orig) {
-                recordOriginalAttr(node, 'placeholder', orig, t);
-                node.placeholder = t;
-            }
-        }
-        if (node.title && hasLatinRe.test(node.title)) {
-            const orig = node.title;
-            const t = translateText(orig);
-            if (t !== orig) {
-                recordOriginalAttr(node, 'title', orig, t);
-                node.title = t;
-            }
-        }
-        const aria = typeof node.getAttribute === 'function' ? node.getAttribute('aria-label') : null;
-        if (aria && !SKIP_ARIA_LABEL_VALUES.has(aria.trim()) && hasLatinRe.test(aria)) {
-            const t = translateText(aria);
-            if (t !== aria && typeof node.setAttribute === 'function') {
-                recordOriginalAttr(node, 'ariaLabel', aria, t);
-                node.setAttribute('aria-label', t);
-            }
-        }
-        if (node.tagName === 'INPUT' && (node.type === 'button' || node.type === 'submit')) {
-            if (node.value && hasLatinRe.test(node.value)) {
-                const orig = node.value;
+        isTranslating = true;
+        try {
+            if (node.placeholder && hasLatinRe.test(node.placeholder)) {
+                const orig = node.placeholder;
                 const t = translateText(orig);
                 if (t !== orig) {
-                    recordOriginalAttr(node, 'value', orig, t);
-                    node.value = t;
+                    recordOriginalAttr(node, 'placeholder', orig, t);
+                    node.placeholder = t;
                 }
             }
+            if (node.title && hasLatinRe.test(node.title)) {
+                const orig = node.title;
+                const t = translateText(orig);
+                if (t !== orig) {
+                    recordOriginalAttr(node, 'title', orig, t);
+                    node.title = t;
+                }
+            }
+            const aria = typeof node.getAttribute === 'function' ? node.getAttribute('aria-label') : null;
+            if (aria && !SKIP_ARIA_LABEL_VALUES.has(aria.trim()) && hasLatinRe.test(aria)) {
+                const t = translateText(aria);
+                if (t !== aria && typeof node.setAttribute === 'function') {
+                    recordOriginalAttr(node, 'ariaLabel', aria, t);
+                    node.setAttribute('aria-label', t);
+                }
+            }
+            if (node.tagName === 'INPUT' && (node.type === 'button' || node.type === 'submit')) {
+                if (node.value && hasLatinRe.test(node.value)) {
+                    const orig = node.value;
+                    const t = translateText(orig);
+                    if (t !== orig) {
+                        recordOriginalAttr(node, 'value', orig, t);
+                        node.value = t;
+                    }
+                }
+            }
+        } finally {
+            isTranslating = false;
         }
     }
 
@@ -800,9 +805,11 @@
 
             for (const el of pendingAttrQueue) {
                 pendingAttrQueue.delete(el);
-                if (el && el.nodeType === 1 && !shouldSkipElement(el)) {
-                    translateElementAttributes(el);
-                }
+                try {
+                    if (el && el.nodeType === 1 && !shouldSkipElement(el)) {
+                        translateElementAttributes(el);
+                    }
+                } catch {}
                 if (Date.now() - start >= BUDGET_MS) {
                     scheduleMicrotaskFlush();
                     return;
@@ -810,9 +817,11 @@
             }
             for (const tn of pendingTextQueue) {
                 pendingTextQueue.delete(tn);
-                if (tn && tn.nodeType === 3) {
-                    translateTextNode(tn);
-                }
+                try {
+                    if (tn && tn.nodeType === 3) {
+                        translateTextNode(tn);
+                    }
+                } catch {}
                 if (Date.now() - start >= BUDGET_MS) {
                     scheduleMicrotaskFlush();
                     return;
@@ -820,7 +829,9 @@
             }
             for (const n of pendingElementQueue) {
                 pendingElementQueue.delete(n);
-                translateNode(n);
+                try {
+                    translateNode(n);
+                } catch {}
                 if (Date.now() - start >= BUDGET_MS) {
                     scheduleMicrotaskFlush();
                     return;
@@ -1607,14 +1618,36 @@
         } catch {}
     }
 
+    function rescanVisibleDom() {
+        try {
+            if (!isTranslationEnabled()) return;
+            const r = document.body || document.documentElement;
+            if (r) translateNode(r);
+        } catch {}
+    }
+
     function init() {
         const root = document.documentElement || document.body || document;
         if (root) {
-            observer.observe(root, OBSERVER_OPTS);
+            try {
+                observer.observe(root, OBSERVER_OPTS);
+            } catch {
+                try {
+                    observer.observe(root, { childList: true, subtree: true, characterData: true });
+                } catch {}
+            }
             if (lastTranslationEnabled) translateNode(root);
         }
         hookShadowDom();
         try { initQuotaWidget(); } catch {}
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+            window.addEventListener('load', rescanVisibleDom);
+        }
+        if (typeof setTimeout === 'function') {
+            setTimeout(rescanVisibleDom, 400);
+            setTimeout(rescanVisibleDom, 1500);
+            setTimeout(rescanVisibleDom, 3500);
+        }
         if (typeof setInterval === 'function') {
             setInterval(() => {
                 try {
@@ -1635,9 +1668,7 @@
 
     if (document.readyState === 'loading') {
         init();
-        document.addEventListener('DOMContentLoaded', () => {
-            translateNode(document.body || document.documentElement);
-        });
+        document.addEventListener('DOMContentLoaded', rescanVisibleDom);
     } else {
         init();
     }

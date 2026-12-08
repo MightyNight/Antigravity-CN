@@ -2,26 +2,18 @@
   "antigravity-cn-auto-sync": {
     "SessionStart": [
       {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"${PLUGIN_ROOT}/hooks/session-check.mjs\"",
-            "timeout": 120
-          }
-        ]
+        "type": "command",
+        "command": "node hooks/session-check.mjs",
+        "timeout": 120
       }
     ]
   },
   "antigravity-cn-update-check": {
     "SessionStart": [
       {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node \"${PLUGIN_ROOT}/scripts/check-update.mjs\"",
-            "timeout": 15
-          }
-        ]
+        "type": "command",
+        "command": "node scripts/check-update.mjs",
+        "timeout": 15
       }
     ]
   }

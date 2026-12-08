@@ -223,7 +223,7 @@ export async function restoreEnglish(dataDirArg) {
   return restored;
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (process.argv[1] && path.basename(process.argv[1]) === 'restore.mjs' && pathToFileURL(process.argv[1]).href === import.meta.url) {
   restoreEnglish().catch((err) => {
     console.error('❌ 还原失败:', err);
     process.exit(1);

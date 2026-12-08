@@ -1,5 +1,18 @@
 # 更新日志 (Changelog)
 
+## v3.0.1 (2026-12-08)
+
+### 🐛 热修复 — MCP Server 启动崩溃、渲染器稳定性与 Hooks 格式兼容
+- **修复 MCP Server 启动即崩溃 (`ENOENT .../server/dist/dictionary.json`)**：
+  - 将共享注入标记 `INJECTION_START` / `INJECTION_END` 迁移至 `core/paths.mjs`，使 `server/i18n-core.mjs` 不再引入 `core/inject.mjs`，避免 `esbuild` 打包 `server/dist/server.mjs` 时误把 `inject.mjs` 顶层 CLI 入口一并打包执行、污染 JSON-RPC `stdout`；
+  - `core/paths.mjs` 改为向上定位 `plugin.json` 动态解析 `PLUGIN_ROOT` 与 `coreDir`，并同步在 `core/inject.mjs`、`core/restore.mjs`、`core/scan.mjs`、`core/review.mjs`、`core/macos-dual-track.mjs` 加固 CLI 入口文件名校验；
+  - `server/i18n-core.mjs` 的 `coreDictCount` 改用 `loadCoreDictionary(paths.coreDir)` 读取分片词库实际规模（5,199 条）。
+- **渲染器汉化与 ASAR 注入加固**：
+  - `core/runtime-engine.js` 为 `translateElementAttributes()` 补齐 `isTranslating` 互斥锁防止 `attributes` 监听循环，收窄 `[contenteditable]` 为仅可编辑属性避免 `contenteditable="false"` 误跳过，为微任务队列批处理逐节点包裹异常隔离，并补充 `load` 与 React 水合后增量重扫；
+  - `core/inject.mjs` 在版本匹配时优先基于纯净备份 `app.asar.bak` 重构补丁消除重复追加体积膨胀，并在影子菜单代理中跳过 `undefined` 属性与已翻译菜单。
+- **修复 `hooks.json` 格式警告**：将 `SessionStart` 调整为 Antigravity 要求的扁平命令钩子数组。
+- **对抗性审查新增 4 项烟雾测试**：覆盖 `hooks.json` 扁平结构校验、`server/dist/server.mjs` 未误打包校验、真实 MCP Stdio `initialize` 握手与 `tools/call get_status` 实时校验。
+
 ## v3.0.0 (2026-12-08)
 
 ### 🚀 P1 代际跃升 — 零依赖 ASAR 引擎、5,199 语义分片词库、影子菜单与 macOS 双轨

@@ -325,7 +325,7 @@ export async function scanUntranslated(dataDirArg, options = {}) {
   return report;
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (process.argv[1] && path.basename(process.argv[1]) === 'scan.mjs' && pathToFileURL(process.argv[1]).href === import.meta.url) {
   scanUntranslated().catch((err) => {
     console.error('❌ 扫描失败:', err);
     process.exit(1);

@@ -154,7 +154,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === `file://${process.argv[1].replace(/\\/g, '/')}` || process.argv[1]?.endsWith('macos-dual-track.mjs')) {
+if (process.argv[1] && path.basename(process.argv[1]) === 'macos-dual-track.mjs' && (import.meta.url === `file://${process.argv[1].replace(/\\/g, '/')}` || process.argv[1]?.endsWith('macos-dual-track.mjs'))) {
   main().catch((err) => {
     console.error('❌ macOS 双轨执行失败:', err.message);
     process.exit(1);
