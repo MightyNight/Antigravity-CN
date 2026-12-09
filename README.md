@@ -17,7 +17,10 @@
 ![Antigravity-CN 控制中心与模型额度悬停明细](docs/images/control-panel-overview.webp)
 
 **主界面中文化、双行额度条与对话顶部 Token 消耗栏**
-![Antigravity 主界面中文化与对话顶部 Token 消耗栏](docs/images/settings-localized.webp)
+![Antigravity 主界面中文化与对话顶部 Token 消耗栏](docs/images/main-ui-token-bar.webp)
+
+**设置页面全量中文本地化效果**
+![Antigravity 设置页面全量中文本地化效果](docs/images/settings-localized.webp)
 
 ---
 
