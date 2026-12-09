@@ -1,5 +1,13 @@
 # 更新日志 (Changelog)
 
+## v4.0.1 (2026-12-09)
+
+### 🐛 适配 Antigravity v2.39.0 热修复
+
+- **修复左下角额度浮窗排版错位**：适配 v2.39.0 侧边栏底部将设置按钮包裹在横向 `flex` 容器（WSL 标签并排布局）中的 DOM 变化，`resolveQuotaMount()` 自动向上跳过横向容器并挂载到纵向侧边栏底栏，同时补充 `align-self: stretch`、`min-width: 0` 与 `white-space: nowrap` 防挤压样式。
+- **修复顶部应用菜单（`File`、`Zoom`、`Check for Updates` 及子菜单）未翻译**：`isProtectedContainer()` 由子串匹配改为精确 CSS class token 匹配，避免 Tailwind 任意选择器类名（如 `[&:has(>.material-symbols-outlined:first-child)]:pl-1.5`、`[&_.google-symbols]:leading-none`）误伤菜单项，同时保持真实图标字体节点隔离。
+- **性能优化与回归验证**：为 `translateText()` 补充空白规范化、技能前缀最小长度与动态模板首字符快速路径；对抗性审查扩充至 **91 项测试全部通过**。
+
 ## v4.0.0 (2026-12-08)
 
 ### 🎉 重大升级：更稳、更安全、更好用（零功能删减）

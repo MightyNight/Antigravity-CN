@@ -67,8 +67,8 @@ export async function runReview(dataDirArg, options = {}) {
   };
 
   const wrappedCode = `
-let translateTextFunc, translateNodeFunc, shouldSkipElemFunc, parseQuotaDataFunc, parseQuotaSummaryFunc, restoreAllFunc, matchTypedFunc, formatTokenCountFunc, aggregateGenMetaFunc;
-${injectionCode.replace('(function() {', '(function() {\n  translateTextFunc = translateText;\n  translateNodeFunc = translateNode;\n  shouldSkipElemFunc = shouldSkipElement;\n  parseQuotaDataFunc = parseQuotaData;\n  parseQuotaSummaryFunc = parseQuotaSummary;\n  restoreAllFunc = restoreAllTranslations;\n  matchTypedFunc = matchTypedTemplates;\n  formatTokenCountFunc = formatTokenCount;\n  aggregateGenMetaFunc = aggregateGeneratorMetadata;')}
+let translateTextFunc, translateNodeFunc, shouldSkipElemFunc, parseQuotaDataFunc, parseQuotaSummaryFunc, restoreAllFunc, matchTypedFunc, formatTokenCountFunc, aggregateGenMetaFunc, resolveQuotaMountFunc;
+${injectionCode.replace('(function() {', '(function() {\n  translateTextFunc = translateText;\n  translateNodeFunc = translateNode;\n  shouldSkipElemFunc = shouldSkipElement;\n  parseQuotaDataFunc = parseQuotaData;\n  parseQuotaSummaryFunc = parseQuotaSummary;\n  restoreAllFunc = restoreAllTranslations;\n  matchTypedFunc = matchTypedTemplates;\n  formatTokenCountFunc = formatTokenCount;\n  aggregateGenMetaFunc = aggregateGeneratorMetadata;\n  resolveQuotaMountFunc = resolveQuotaMount;')}
 this.translateText = translateTextFunc;
 this.translateNode = translateNodeFunc;
 this.shouldSkipElement = shouldSkipElemFunc;
@@ -78,6 +78,7 @@ this.restoreAllTranslations = restoreAllFunc;
 this.matchTypedTemplates = matchTypedFunc;
 this.formatTokenCount = formatTokenCountFunc;
 this.aggregateGeneratorMetadata = aggregateGenMetaFunc;
+this.resolveQuotaMount = resolveQuotaMountFunc;
 `;
 
   vm.createContext(sandbox);
@@ -92,6 +93,7 @@ this.aggregateGeneratorMetadata = aggregateGenMetaFunc;
   const matchTypedTemplates = sandbox.matchTypedTemplates;
   const formatTokenCount = sandbox.formatTokenCount;
   const aggregateGeneratorMetadata = sandbox.aggregateGeneratorMetadata;
+  const resolveQuotaMount = sandbox.resolveQuotaMount;
 
   let totalTests = 0;
   let passedTests = 0;
@@ -403,6 +405,66 @@ this.aggregateGeneratorMetadata = aggregateGenMetaFunc;
   assert(
     'P0 防误翻容器 ([data-markdown-root]/Diff/图标字体/文件树/项目卡片) 全量隔离',
     extraProtectedCases.every((c) => shouldSkipElement(c.elem) === true)
+  );
+
+  // Regression: Tailwind arbitrary selector classes referencing icon classes must NOT block menu translation
+  const menuCls = 'agy-overlay-item group w-full pr-2 pl-2 [&:has(>svg:first-child)]:pl-1.5 [&:has(>[data-icon]:first-child)]:pl-1.5 [&:has(>.material-symbols-outlined:first-child)]:pl-1.5';
+  const googleSymArbitraryCls = 'flex items-center [&_.google-symbols]:leading-none';
+  const menuItemsCheck = [
+    ['File', '文件'],
+    ['Zoom', '缩放'],
+    ['Check for Updates', '检查更新'],
+    ['Zoom In', '放大'],
+    ['Zoom Out', '缩小'],
+    ['Reset Zoom', '重置缩放'],
+  ];
+  let menuArbitraryOk = shouldSkipElement({
+    nodeType: 1, tagName: 'DIV', className: googleSymArbitraryCls, isContentEditable: false, closest: () => null,
+  }) === false;
+  for (const [enLabel, zhLabel] of menuItemsCheck) {
+    const itemEl = {
+      nodeType: 1, tagName: 'DIV', className: menuCls, isContentEditable: false, closest: () => null,
+      getAttribute: () => null, childNodes: [],
+    };
+    const spanEl = {
+      nodeType: 1, tagName: 'SPAN', className: '', isContentEditable: false, closest: () => null,
+      getAttribute: () => null, childNodes: [],
+    };
+    const tn = { nodeType: 3, nodeValue: enLabel, isConnected: true, parentElement: spanEl };
+    spanEl.childNodes = [tn];
+    itemEl.childNodes = [spanEl];
+    if (shouldSkipElement(itemEl) !== false) menuArbitraryOk = false;
+    translateNode(itemEl);
+    if (tn.nodeValue !== zhLabel) menuArbitraryOk = false;
+  }
+  assert(
+    'Tailwind 任意选择器类 ([&:has(>.material-symbols-outlined:first-child)] 等) 不误伤菜单项翻译 (File/Zoom/Check for Updates 等)',
+    menuArbitraryOk
+  );
+
+  const realIconEls = [
+    { nodeType: 1, tagName: 'SPAN', className: 'material-symbols-outlined shrink-0 opacity-50', isContentEditable: false, closest: () => null },
+    { nodeType: 1, tagName: 'SPAN', className: 'google-symbols', isContentEditable: false, closest: () => null },
+    { nodeType: 1, tagName: 'SPAN', className: 'codicon codicon-error', isContentEditable: false, closest: () => null },
+  ];
+  assert(
+    '真实图标字体元素 (material-symbols-outlined / google-symbols / codicon) 仍保持隔离不被误译',
+    realIconEls.every((el) => shouldSkipElement(el) === true)
+  );
+
+  // Regression: Quota widget mount climbs out of horizontal flex wrapper into vertical sidebar footer column
+  const footerCol = { nodeType: 1, tagName: 'DIV', className: 'flex flex-col gap-px pt-2 px-2', parentElement: { nodeType: 1, tagName: 'DIV', className: 'sidebar' } };
+  const settingsRow = { nodeType: 1, tagName: 'DIV', className: 'flex items-center min-w-0', parentElement: footerCol };
+  const wrappedSettingsBtn = { nodeType: 1, tagName: 'BUTTON', parentElement: settingsRow };
+  const directSettingsBtn = { nodeType: 1, tagName: 'BUTTON', parentElement: footerCol };
+  const wrappedMount = resolveQuotaMount(wrappedSettingsBtn);
+  const directMount = resolveQuotaMount(directSettingsBtn);
+  assert(
+    '额度浮窗挂载解析器正确跳过横向 flex 行容器并挂载到纵向侧边栏底栏 (直接子元素保持原位)',
+    Boolean(
+      wrappedMount && wrappedMount.container === footerCol && wrappedMount.beforeNode === settingsRow &&
+      directMount && directMount.container === footerCol && directMount.beforeNode === directSettingsBtn
+    )
   );
 
   assert(

@@ -14,6 +14,12 @@ try {
 
     // 技能库动态长句前缀匹配表
     const skillPrefixes = /*__SKILL_PREFIXES_JSON__*/[];
+    let minSkillPrefixLen = Infinity;
+    for (let i = 0; i < skillPrefixes.length; i++) {
+        if (skillPrefixes[i] && skillPrefixes[i].prefix && skillPrefixes[i].prefix.length < minSkillPrefixLen) {
+            minSkillPrefixLen = skillPrefixes[i].prefix.length;
+        }
+    }
 
     // 动态模式正则匹配器 (真实 JS 正则字面量，无模板字符串转义丢失)
     const patterns = [
@@ -309,6 +315,35 @@ try {
 
     const PROTECTED_SELECTOR = '.prose, [data-message], .chat-message, .monaco-editor, .monaco-diff-editor, .cm-editor, .shiki, .hljs, .xterm, [data-testid="conversation-item"], [data-testid="message-body"], [data-agy-cn-widget], [data-testid="menu-option-label"], [data-testid="menu-option-trailing-label"], [data-markdown-root], [data-testid="planner-response-text"], [data-testid="user-message-content"], [data-testid="user-input-step"], [data-testid="thinking-collapsible-trigger"], [data-testid*="diff"], [data-testid*="code-viewer"], [data-file-uri], [role="treeitem"], [data-testid="file-tree-node-icon"], [data-project-card="true"], .google-symbols, .material-symbols-outlined, .codicon';
 
+    const PROTECTED_CLASS_TOKENS = new Set([
+        'monaco-editor',
+        'monaco-diff-editor',
+        'xterm',
+        'prose',
+        'markdown',
+        'chat-history',
+        'chat-container',
+        'message-content',
+        'conversation-turn',
+        'google-symbols',
+        'material-symbols-outlined',
+        'codicon',
+    ]);
+
+    function hasProtectedClass(cls) {
+        if (typeof cls !== 'string' || !cls) return false;
+        const parts = cls.trim().split(whitespaceRe);
+        for (let i = 0; i < parts.length; i++) {
+            const tok = parts[i];
+            if (!tok) continue;
+            if (PROTECTED_CLASS_TOKENS.has(tok)) return true;
+            // 跳过 Tailwind 任意选择器/变体类（如 [&:has(>.material-symbols-outlined:first-child)]:pl-1.5）
+            if (tok.indexOf(':') !== -1 || tok.indexOf('[') !== -1 || tok.indexOf(']') !== -1) continue;
+            if (tok.startsWith('markdown-') || tok.endsWith('-markdown') || tok.startsWith('codicon-')) return true;
+        }
+        return false;
+    }
+
     function isProtectedContainer(elem) {
         if (!elem || elem.nodeType !== 1) return false;
         if (elem.isContentEditable) return true;
@@ -316,24 +351,8 @@ try {
             return true;
         }
 
-        const cls = elem.className;
-        if (typeof cls === 'string') {
-            if (
-                cls.includes('monaco-editor') ||
-                cls.includes('monaco-diff-editor') ||
-                cls.includes('xterm') ||
-                cls.includes('prose') ||
-                cls.includes('markdown') ||
-                cls.includes('chat-history') ||
-                cls.includes('chat-container') ||
-                cls.includes('message-content') ||
-                cls.includes('conversation-turn') ||
-                cls.includes('google-symbols') ||
-                cls.includes('material-symbols-outlined') ||
-                cls.includes('codicon')
-            ) {
-                return true;
-            }
+        if (hasProtectedClass(elem.className)) {
+            return true;
         }
         if (elem.closest && elem.closest(PROTECTED_SELECTOR)) {
             return true;
@@ -381,8 +400,8 @@ try {
         }
 
         // 2. 空白字符规范化匹配（应对 HTML/CSS 换行导致的多行文本）
-        const normalized = trimmed.replace(whitespaceRe, ' ');
-        if (Object.prototype.hasOwnProperty.call(dict, normalized) && typeof dict[normalized] === 'string') {
+        const normalized = /[\r\n\t]|  /.test(trimmed) ? trimmed.replace(whitespaceRe, ' ') : trimmed;
+        if (normalized !== trimmed && Object.prototype.hasOwnProperty.call(dict, normalized) && typeof dict[normalized] === 'string') {
             return replaceTrimmed(text, trimmed, dict[normalized]);
         }
 
@@ -396,11 +415,13 @@ try {
         }
 
         // 4. 技能库与扩展描述前缀智能匹配（解决 SKILL.md 动态长句与末尾换行/截断匹配）
-        const clean = trimmed.replace(/^["'`]+|["'`]+$/g, '');
-        for (let i = 0; i < skillPrefixes.length; i++) {
-            const sp = skillPrefixes[i];
-            if (trimmed.startsWith(sp.prefix) || clean.startsWith(sp.prefix)) {
-                return replaceTrimmed(text, trimmed, sp.chinese);
+        if (trimmed.length >= minSkillPrefixLen) {
+            const clean = trimmed.replace(/^["'`]+|["'`]+$/g, '');
+            for (let i = 0; i < skillPrefixes.length; i++) {
+                const sp = skillPrefixes[i];
+                if (trimmed.startsWith(sp.prefix) || clean.startsWith(sp.prefix)) {
+                    return replaceTrimmed(text, trimmed, sp.chinese);
+                }
             }
         }
 
@@ -421,52 +442,54 @@ try {
         }
 
         // 6. 受控动态模板长句处理
-
-        let m;
-        if ((m = normalized.match(/^Controls permissions for (.+?) conversations\.$/i))) {
-            return replaceTrimmed(text, trimmed, '控制' + mapSurfaceWord(m[1]) + '对话的权限。');
-        }
-        if ((m = normalized.match(/^Configure what the agent can do in local and (.+?) conversations\.$/i))) {
-            return replaceTrimmed(text, trimmed, '配置智能体在本地和' + mapSurfaceWord(m[1]) + '对话中可执行的操作。');
-        }
-        if ((m = normalized.match(/^Configure global network secrets and environment variables for your (.+?) environments\.$/i))) {
-            return replaceTrimmed(text, trimmed, '为您的' + mapSurfaceWord(m[1]) + '环境配置全局网络密钥和环境变量。');
-        }
-        if ((m = normalized.match(/^Configure global network secrets for your (.+?) environments\.$/i))) {
-            return replaceTrimmed(text, trimmed, '为您的' + mapSurfaceWord(m[1]) + '环境配置全局网络密钥。');
-        }
-        if ((m = normalized.match(/^Manage (project|workspace) (folders|resources), agent settings, and permissions\.$/i))) {
-            return replaceTrimmed(text, trimmed, '管理' + mapSurfaceWord(m[1]) + mapSurfaceWord(m[2]) + '、智能体设置和权限。');
-        }
-        if ((m = normalized.match(/^Manage (project|workspace) (folders|resources) and settings\.$/i))) {
-            return replaceTrimmed(text, trimmed, '管理' + mapSurfaceWord(m[1]) + mapSurfaceWord(m[2]) + '和设置。');
-        }
-        if ((m = normalized.match(/^Manage (project|workspace) (folders|resources)\.$/i))) {
-            return replaceTrimmed(text, trimmed, '管理' + mapSurfaceWord(m[1]) + mapSurfaceWord(m[2]) + '。');
-        }
-        if ((m = normalized.match(/^When toggled on, (.+?) will use your AI credits to fulfill model requests once you're out of model quota\. \1 will always use your model quota first before using AI credits\.$/i))) {
-            return replaceTrimmed(text, trimmed, '开启后，当您的模型配额耗尽时，' + m[1] + ' 将使用您的 AI 积分继续响应模型请求。' + m[1] + ' 始终优先消耗模型配额，再使用 AI 积分。');
-        }
-        if ((m = normalized.match(/^Show (\d+) more subagents?$/i))) {
-            return replaceTrimmed(text, trimmed, '展开其余 ' + m[1] + ' 个子智能体');
-        }
-        if ((m = normalized.match(/^Show (\d+) more \(([\d,]+) remaining\)$/i))) {
-            return replaceTrimmed(text, trimmed, '再显示 ' + m[1] + ' 项（剩余 ' + m[2] + ' 项）');
-        }
-        if ((m = normalized.match(/^Show in Sidebar \((\d+)\/(\d+)\)$/i))) {
-            return replaceTrimmed(text, trimmed, '在侧边栏中显示 (' + m[1] + '/' + m[2] + ')');
-        }
-        if ((m = normalized.match(/^Automatically create a new (.+?) workspace when the conversation starts$/i))) {
-            return replaceTrimmed(text, trimmed, '在对话开始时自动创建新的 ' + m[1] + ' 工作区');
-        }
-        if ((m = normalized.match(/^Resets in (\d+)\s*d(?:\s+(\d+)\s*h)?$/i))) {
-            return replaceTrimmed(text, trimmed, m[2] ? ('将在 ' + m[1] + ' 天 ' + m[2] + ' 小时后重置') : ('将在 ' + m[1] + ' 天后重置'));
-        }
-        if ((m = normalized.match(/^Resets in (\d+)\s*h(?:\s+(\d+)\s*m)?$/i))) {
-            return replaceTrimmed(text, trimmed, m[2] ? ('将在 ' + m[1] + ' 小时 ' + m[2] + ' 分钟后重置') : ('将在 ' + m[1] + ' 小时后重置'));
-        }
-        if ((m = normalized.match(/^Resets in (\d+)\s*m$/i))) {
-            return replaceTrimmed(text, trimmed, '将在 ' + m[1] + ' 分钟后重置');
+        const firstCh6 = normalized.length >= 11 ? normalized[0].toLowerCase() : '';
+        if (firstCh6 === 'c' || firstCh6 === 'm' || firstCh6 === 'w' || firstCh6 === 's' || firstCh6 === 'a' || firstCh6 === 'r') {
+            let m;
+            if ((m = normalized.match(/^Controls permissions for (.+?) conversations\.$/i))) {
+                return replaceTrimmed(text, trimmed, '控制' + mapSurfaceWord(m[1]) + '对话的权限。');
+            }
+            if ((m = normalized.match(/^Configure what the agent can do in local and (.+?) conversations\.$/i))) {
+                return replaceTrimmed(text, trimmed, '配置智能体在本地和' + mapSurfaceWord(m[1]) + '对话中可执行的操作。');
+            }
+            if ((m = normalized.match(/^Configure global network secrets and environment variables for your (.+?) environments\.$/i))) {
+                return replaceTrimmed(text, trimmed, '为您的' + mapSurfaceWord(m[1]) + '环境配置全局网络密钥和环境变量。');
+            }
+            if ((m = normalized.match(/^Configure global network secrets for your (.+?) environments\.$/i))) {
+                return replaceTrimmed(text, trimmed, '为您的' + mapSurfaceWord(m[1]) + '环境配置全局网络密钥。');
+            }
+            if ((m = normalized.match(/^Manage (project|workspace) (folders|resources), agent settings, and permissions\.$/i))) {
+                return replaceTrimmed(text, trimmed, '管理' + mapSurfaceWord(m[1]) + mapSurfaceWord(m[2]) + '、智能体设置和权限。');
+            }
+            if ((m = normalized.match(/^Manage (project|workspace) (folders|resources) and settings\.$/i))) {
+                return replaceTrimmed(text, trimmed, '管理' + mapSurfaceWord(m[1]) + mapSurfaceWord(m[2]) + '和设置。');
+            }
+            if ((m = normalized.match(/^Manage (project|workspace) (folders|resources)\.$/i))) {
+                return replaceTrimmed(text, trimmed, '管理' + mapSurfaceWord(m[1]) + mapSurfaceWord(m[2]) + '。');
+            }
+            if ((m = normalized.match(/^When toggled on, (.+?) will use your AI credits to fulfill model requests once you're out of model quota\. \1 will always use your model quota first before using AI credits\.$/i))) {
+                return replaceTrimmed(text, trimmed, '开启后，当您的模型配额耗尽时，' + m[1] + ' 将使用您的 AI 积分继续响应模型请求。' + m[1] + ' 始终优先消耗模型配额，再使用 AI 积分。');
+            }
+            if ((m = normalized.match(/^Show (\d+) more subagents?$/i))) {
+                return replaceTrimmed(text, trimmed, '展开其余 ' + m[1] + ' 个子智能体');
+            }
+            if ((m = normalized.match(/^Show (\d+) more \(([\d,]+) remaining\)$/i))) {
+                return replaceTrimmed(text, trimmed, '再显示 ' + m[1] + ' 项（剩余 ' + m[2] + ' 项）');
+            }
+            if ((m = normalized.match(/^Show in Sidebar \((\d+)\/(\d+)\)$/i))) {
+                return replaceTrimmed(text, trimmed, '在侧边栏中显示 (' + m[1] + '/' + m[2] + ')');
+            }
+            if ((m = normalized.match(/^Automatically create a new (.+?) workspace when the conversation starts$/i))) {
+                return replaceTrimmed(text, trimmed, '在对话开始时自动创建新的 ' + m[1] + ' 工作区');
+            }
+            if ((m = normalized.match(/^Resets in (\d+)\s*d(?:\s+(\d+)\s*h)?$/i))) {
+                return replaceTrimmed(text, trimmed, m[2] ? ('将在 ' + m[1] + ' 天 ' + m[2] + ' 小时后重置') : ('将在 ' + m[1] + ' 天后重置'));
+            }
+            if ((m = normalized.match(/^Resets in (\d+)\s*h(?:\s+(\d+)\s*m)?$/i))) {
+                return replaceTrimmed(text, trimmed, m[2] ? ('将在 ' + m[1] + ' 小时 ' + m[2] + ' 分钟后重置') : ('将在 ' + m[1] + ' 小时后重置'));
+            }
+            if ((m = normalized.match(/^Resets in (\d+)\s*m$/i))) {
+                return replaceTrimmed(text, trimmed, '将在 ' + m[1] + ' 分钟后重置');
+            }
         }
 
         // (A) 针对带倒计时的额度刷新提示
@@ -1159,6 +1182,45 @@ try {
         return '#ef4444';
     }
 
+    function isHorizontalQuotaContainer(el) {
+        if (!el) return false;
+        try {
+            if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+                const cs = window.getComputedStyle(el);
+                if (cs) {
+                    const disp = cs.display || '';
+                    const dir = cs.flexDirection || '';
+                    if ((disp === 'flex' || disp === 'inline-flex') && (dir === 'row' || dir === 'row-reverse')) {
+                        return true;
+                    }
+                    if (disp === 'inline' || disp === 'inline-block') {
+                        return true;
+                    }
+                    return false;
+                }
+            }
+        } catch {}
+        const cls = typeof el.className === 'string' ? el.className : '';
+        if (!cls) return false;
+        const tokens = cls.trim().split(whitespaceRe);
+        const hasFlex = tokens.includes('flex') || tokens.includes('inline-flex');
+        const hasFlexCol = tokens.includes('flex-col') || tokens.includes('flex-col-reverse');
+        return hasFlex && !hasFlexCol;
+    }
+
+    function resolveQuotaMount(settingsBtn) {
+        let beforeNode = settingsBtn;
+        let container = settingsBtn && settingsBtn.parentElement;
+        let hops = 0;
+        while (container && container.parentElement && hops < 4 && isHorizontalQuotaContainer(container)) {
+            beforeNode = container;
+            container = container.parentElement;
+            hops++;
+        }
+        if (!container) return null;
+        return { container: container, beforeNode: beforeNode };
+    }
+
     function initQuotaWidget() {
         if (typeof window === 'undefined' || typeof fetch !== 'function' || !document.querySelector) return;
 
@@ -1374,9 +1436,11 @@ try {
                 return null;
             }
             const settingsBtn = document.querySelector('[data-testid="settings-button"]');
-            if (!settingsBtn || !settingsBtn.parentElement) return null;
+            const mount = settingsBtn ? resolveQuotaMount(settingsBtn) : null;
+            if (!mount) return null;
+            const { container, beforeNode } = mount;
 
-            const parentWidth = settingsBtn.parentElement.getBoundingClientRect ? settingsBtn.parentElement.getBoundingClientRect().width : 200;
+            const parentWidth = container.getBoundingClientRect ? container.getBoundingClientRect().width : 200;
             let widget = document.getElementById('agy-cn-quota-widget');
             if (parentWidth > 0 && parentWidth < 100) {
                 removePopover();
@@ -1391,7 +1455,7 @@ try {
                 widget = document.createElement('div');
                 widget.id = 'agy-cn-quota-widget';
                 widget.setAttribute('data-agy-cn-widget', 'true');
-                widget.style.cssText = 'margin: 4px 8px 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(148,163,184,0.2); background: rgba(148,163,184,0.06); font-size: 11px; line-height: 1.4; user-select: none; cursor: default; transition: border-color 0.15s ease;';
+                widget.style.cssText = 'margin: 2px 0 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(148,163,184,0.2); background: rgba(148,163,184,0.06); font-size: 11px; line-height: 1.4; user-select: none; cursor: default; box-sizing: border-box; width: auto; max-width: 100%; align-self: stretch; flex-shrink: 0; transition: border-color 0.15s ease;';
                 widget.addEventListener('mouseenter', () => {
                     widget.style.borderColor = 'rgba(148,163,184,0.45)';
                     scheduleShowPopover();
@@ -1400,7 +1464,9 @@ try {
                     widget.style.borderColor = 'rgba(148,163,184,0.2)';
                     scheduleHidePopover();
                 });
-                settingsBtn.parentElement.insertBefore(widget, settingsBtn);
+            }
+            if (widget.parentElement !== container || widget.nextSibling !== beforeNode) {
+                container.insertBefore(widget, beforeNode);
             }
             widget.style.display = 'block';
             return widget;
@@ -1418,14 +1484,15 @@ try {
             widget.innerHTML = '';
 
             const header = document.createElement('div');
-            header.style.cssText = 'display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; opacity:0.75; font-size:10px;';
+            header.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:6px; opacity:0.75; font-size:10px; min-width:0;';
             const title = document.createElement('span');
+            title.style.cssText = 'white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0;';
             title.textContent = '模型剩余额度';
             const refreshBtn = document.createElement('button');
             refreshBtn.type = 'button';
             refreshBtn.textContent = isFetching ? '刷新中' : '↻';
             refreshBtn.title = '立即刷新额度';
-            refreshBtn.style.cssText = 'background:transparent; border:none; color:inherit; cursor:pointer; padding:0 2px; font-size:11px; opacity:0.85;';
+            refreshBtn.style.cssText = 'background:transparent; border:none; color:inherit; cursor:pointer; padding:0 2px; font-size:11px; opacity:0.85; flex-shrink:0; white-space:nowrap;';
             refreshBtn.onclick = function(e) {
                 e.stopPropagation();
                 if (Date.now() - lastManualForceAt < 5000) return;
@@ -1445,12 +1512,12 @@ try {
                 rowEl.style.cssText = i === 0 ? 'margin-bottom:6px;' : '';
 
                 const labelLine = document.createElement('div');
-                labelLine.style.cssText = 'display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;';
+                labelLine.style.cssText = 'display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:3px; min-width:0;';
                 const nameSpan = document.createElement('span');
-                nameSpan.style.cssText = 'font-weight:600;';
+                nameSpan.style.cssText = 'font-weight:600; flex-shrink:0; white-space:nowrap;';
                 nameSpan.textContent = r.key;
                 const valSpan = document.createElement('span');
-                valSpan.style.cssText = 'opacity:0.8; font-variant-numeric:tabular-nums;';
+                valSpan.style.cssText = 'opacity:0.8; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; text-align:right;';
                 valSpan.textContent = r.info ? (reset === '--' ? (pct + '%') : (pct + '% · ' + reset)) : '加载中';
                 labelLine.appendChild(nameSpan);
                 labelLine.appendChild(valSpan);
@@ -1589,7 +1656,11 @@ try {
                     const existingW = document.getElementById('agy-cn-quota-widget');
                     if (existingW) {
                         quotaMissCount = 0;
-                        if (existingW.style.display === 'none') renderQuota(lastData);
+                        const settingsBtn = document.querySelector('[data-testid="settings-button"]');
+                        const mount = settingsBtn ? resolveQuotaMount(settingsBtn) : null;
+                        if (existingW.style.display === 'none' || (mount && existingW.parentElement !== mount.container)) {
+                            renderQuota(lastData);
+                        }
                     } else if (document.querySelector('[data-testid="settings-button"]')) {
                         quotaMissCount = 0;
                         renderQuota(lastData);

@@ -31,7 +31,7 @@ Runs 100% locally at **0 Token cost**, accesses zero account credentials, and su
 - **Dual-Row Quota Bar + Hover Breakdown**: Displays remaining **Gemini / Claude** quota and reset countdowns right above Settings; hover to inspect per-group quotas, model lists, and limit tips (reads local cache by default; manual refresh on demand).
 - **Live Conversation Token Bar**: Shows cumulative **Input / Cache / Output Tokens** and context usage above the chat box with zero extra overhead.
 - **Survives Official Updates**: Enable **Auto-Sync** to automatically re-apply localization after Antigravity updates; use **One-Click Apply** for offline auto-translation of new strings or sync from the cloud dictionary.
-- **Safe & Lossless (v4.0 Hardened)**: Atomic file writes with cross-process locking, **SHA-256 backup verification** against corrupt snapshots, hash-verified plugin updates with rollback, and **88 automated regression & fault-injection tests** — restore the official English app anytime.
+- **Safe & Lossless (v4.0 Hardened)**: Atomic file writes with cross-process locking, **SHA-256 backup verification** against corrupt snapshots, hash-verified plugin updates with rollback, and **91 automated regression & fault-injection tests** — restore the official English app anytime.
 
 ---
 
@@ -61,7 +61,7 @@ curl -fsSL https://raw.githubusercontent.com/MightyNight/Antigravity-CN/main/ins
 
 ### Method 2: Windows Portable Package (No CLI Needed)
 
-1. Download `Antigravity-CN-v4.0.0.zip` from [**Latest Releases**](https://github.com/MightyNight/Antigravity-CN/releases/latest);
+1. Download `Antigravity-CN-v4.0.1.zip` from [**Latest Releases**](https://github.com/MightyNight/Antigravity-CN/releases/latest);
 2. Extract it and double-click **`一键安装.bat`** (auto-installs Node.js if needed, sets up the plugin, and applies the first patch);
 3. **Fully quit and reopen Antigravity** (on Windows, right-click the system tray icon to quit first).
 
@@ -121,7 +121,7 @@ npm run inject
 ```bash
 npm run inject   # Unpack and inject localization into app.asar
 npm run scan     # Scan native files, plugins/skills, and runtime misses
-npm run review   # Run all 88 adversarial & fault-injection tests
+npm run review   # Run all 91 adversarial & fault-injection tests
 npm run restore  # Restore official unpatched English app.asar
 ```
 

@@ -31,7 +31,7 @@
 - **左侧栏双行额度条 + 悬停明细**：在「设置」上方显示 **Gemini / Claude** 剩余额度与重置倒计时；鼠标悬停可展开各模型分组配额、模型列表与触顶提示（默认读取本地缓存，支持手动刷新）。
 - **对话框顶部 Token 消耗条**：实时显示当前对话累计的 **输入 / 缓存 / 输出 Token** 与上下文用量，开关随控、零额外开销。
 - **官方更新不失效，漏词自动补**：开启「官方更新自动覆盖」后，客户端升级自动重注；遇到新版本漏词，点「🚀 一键应用汉化」即可离线补译，或同步云端词库。
-- **安全稳妥，随时无损还原（v4.0 升级）**：原子写入与文件锁防损坏、备份 **SHA-256 校验**拦截坏包、插件更新强制校验哈希并支持失败回滚，内置 **88 项自动回归与故障注入测试**，随时一键还原官方英文原版。
+- **安全稳妥，随时无损还原（v4.0 升级）**：原子写入与文件锁防损坏、备份 **SHA-256 校验**拦截坏包、插件更新强制校验哈希并支持失败回滚，内置 **91 项自动回归与故障注入测试**，随时一键还原官方英文原版。
 
 ---
 
@@ -61,7 +61,7 @@ curl -fsSL https://raw.githubusercontent.com/MightyNight/Antigravity-CN/main/ins
 
 ### 方式二：Windows 免命令行安装包
 
-1. 前往 [**Releases 最新版本页**](https://github.com/MightyNight/Antigravity-CN/releases/latest) 下载 `Antigravity-CN-v4.0.0.zip`；
+1. 前往 [**Releases 最新版本页**](https://github.com/MightyNight/Antigravity-CN/releases/latest) 下载 `Antigravity-CN-v4.0.1.zip`；
 2. 解压后，双击运行文件夹内的 **`一键安装.bat`**（自动补装环境、安装插件并完成首次汉化）；
 3. **完全退出并重开 Antigravity**（Windows 请在右下角托盘右键退出后再打开）。
 
@@ -121,7 +121,7 @@ npm run inject
 ```bash
 npm run inject   # 解包并注入汉化补丁到 app.asar
 npm run scan     # 扫描原生文件、插件/技能与运行期漏词
-npm run review   # 运行全量 88 项对抗性与故障注入测试
+npm run review   # 运行全量 91 项对抗性与故障注入测试
 npm run restore  # 一键还原为当前版本官方纯净英文版
 ```
 

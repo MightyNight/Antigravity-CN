@@ -31,7 +31,7 @@ const panelHtmlPath = path.join(rootDir, 'app', 'dist', 'panel.html');
 
 const server = new McpServer({
   name: 'Antigravity-CN',
-  version: '4.0.0',
+  version: '4.0.1',
 });
 
 registerAppResource(
