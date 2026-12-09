@@ -13,11 +13,11 @@
 
 ## 📸 效果预览
 
-**控制中心与左侧栏双行额度进度条**
-![Antigravity-CN 控制中心与左侧栏双行额度进度条](docs/images/control-panel-overview.webp)
+**控制中心（v4.0）与模型额度悬停明细**
+![Antigravity-CN 控制中心与模型额度悬停明细](docs/images/control-panel-overview.webp)
 
-**设置页面全量中文本地化效果**
-![Antigravity 设置页面全量中文本地化效果](docs/images/settings-localized.webp)
+**主界面中文化、双行额度条与对话顶部 Token 消耗栏**
+![Antigravity 主界面中文化与对话顶部 Token 消耗栏](docs/images/settings-localized.webp)
 
 ---
 

@@ -13,11 +13,11 @@ Runs 100% locally at **0 Token cost**, accesses zero account credentials, and su
 
 ## 📸 Preview
 
-**Control Center & Dual-Row Sidebar Quota Bar**
-![Antigravity-CN Control Center and Sidebar Quota Widget](docs/images/control-panel-overview.webp)
+**Control Center (v4.0) & Quota Hover Breakdown**
+![Antigravity-CN Control Center and Quota Hover Breakdown](docs/images/control-panel-overview.webp)
 
-**Localized Settings View**
-![Antigravity Localized Settings View](docs/images/settings-localized.webp)
+**Localized Main UI, Sidebar Quota Bar & Conversation Token Bar**
+![Antigravity Localized Main UI and Conversation Token Bar](docs/images/settings-localized.webp)
 
 ---
 
