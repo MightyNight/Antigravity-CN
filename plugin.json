@@ -6,7 +6,7 @@
   "homepage": "https://github.com/MightyNight/Antigravity-CN",
   "repository": "https://github.com/MightyNight/Antigravity-CN",
   "logo": "assets/logo.svg",
-  "description": "Google Antigravity 桌面客户端全量简体中文汉化与双行额度监控原生插件（Antigravity Plugin）：集成 MCP App 侧边栏控制中心、Gemini/Claude 实时额度条、SessionStart 更新自愈、一键重启与 SHA256 无损还原（0 Token 消耗）。",
+  "description": "Antigravity 桌面端简体中文插件：全界面汉化、免重启中英热切、Gemini/Claude 实时额度条与悬停明细、对话顶部 Token 消耗栏、官方更新自动恢复与 SHA-256 无损还原（纯本地 0 Token）。",
   "author": {
     "name": "MightyNight",
     "url": "https://github.com/MightyNight"

@@ -4,7 +4,7 @@
   "type": "module",
   "private": true,
   "license": "MIT",
-  "description": "Native Google Antigravity plugin for full Simplified Chinese localization (i18n), dual-row Gemini/Claude quota monitoring, and Auto-Sync updates (MCP App + SessionStart Hook + Skill, 0 Token cost).",
+  "description": "Simplified Chinese localization plugin for Google Antigravity desktop: full UI translation, live EN/ZH toggle, Gemini/Claude quota bar with hover details, live conversation Token bar, auto-sync after updates, and SHA-256 lossless restore (100% local, 0 Token).",
   "repository": {
     "type": "git",
     "url": "https://github.com/MightyNight/Antigravity-CN.git"

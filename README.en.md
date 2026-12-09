@@ -6,28 +6,14 @@
 [![Release](https://img.shields.io/github/v/release/MightyNight/Antigravity-CN?color=10b981)](https://github.com/MightyNight/Antigravity-CN/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-slate.svg)](#installation)
 
-Native **Antigravity Plugin** for the **Google Antigravity** desktop client — combining full Simplified Chinese localization (i18n), a real-time dual-row **Gemini / Claude** quota progress bar, and self-healing update sync.  
-Bundles an **MCP App sidebar control center + `SessionStart` hook + native Skill**, running 100% locally at **0 Token cost** with one-line install and **SHA-256 lossless restoration**.
-
----
-
-## 💡 Why This Project
-
-Google Antigravity's English-only Settings (permission presets, Orchestrator models, shortcuts, browser rules, and workspace policies) can slow down fine-grained configuration for Chinese users. What started as a simple patch script quickly ran into real-world hurdles: **silent client updates wiping translations, aggressive replacements breaking SSE chat streams, and React split text nodes slipping past static dictionaries**.
-
-Unlike one-off regex patchers, **Antigravity-CN** packages those lessons into a complete native **Antigravity Plugin**:
-- **Zero Account Risk & Offline-First**: Never reads OAuth credentials, switches accounts, or proxies traffic. The optional quota widget reads local cache by default and only refreshes upstream on manual click.
-- **Zero External Dependencies & 5,100+ Sharded Entries**: Powered by a zero-dependency `core/asar-lite.mjs` append-only patcher and pre-bundled single-file MCP server, automatically reusing the host `Antigravity` runtime (`ELECTRON_RUN_AS_NODE=1`).
-- **Full-Surface Localization & macOS Dual-Track**: Main-process shadow menu proxy for native context menus, Swarm `plugin://` subframe & Shadow DOM penetration, plus macOS `--launch-signed` (zero-patch notarized) / `--clone-app` dual-track launcher.
-- Strictly isolates chat messages, code blocks, editors, and terminals, backed by an **88-test adversarial & fault-injection suite** and **SHA-256 block integrity verification**;
-- Combines an **MCP App sidebar panel + `SessionStart` hook** to detect official updates and re-apply patches automatically, alongside a **0-Token dual-row quota progress bar** (Gemini / Claude) above Settings;
-- Pairs a live frontend bundle scanner (`/main.js`) with the bundled `antigravity-cn` Skill so localization evolves smoothly with every Antigravity release (verified on **Antigravity v2.38.0**).
+A Simplified Chinese localization and utility plugin for the **Google Antigravity** desktop client — combining full UI translation, live EN/ZH switching, a real-time **Gemini / Claude quota bar (with hover breakdown)**, a **live conversation Token bar**, and **auto-recovery after client updates**.  
+Runs 100% locally at **0 Token cost**, accesses zero account credentials, and supports one-click install plus **SHA-256 lossless restoration**.
 
 ---
 
 ## 📸 Preview
 
-**Control Center & Dual-Row Sidebar Quota Widget (0 Token)**
+**Control Center & Dual-Row Sidebar Quota Bar**
 ![Antigravity-CN Control Center and Sidebar Quota Widget](docs/images/control-panel-overview.webp)
 
 **Localized Settings View**
@@ -37,21 +23,18 @@ Unlike one-off regex patchers, **Antigravity-CN** packages those lessons into a 
 
 ## ✨ Key Features
 
-- **Left Sidebar「Antigravity-CN」Control Center**: One-click self-check + auto-translate + inject, non-destructive EN/ZH toggle, cloud dictionary sync, two-step confirmed safe app restart, and one-click restore to official English.
-- **Two-Layer On-Demand Dynamic Dictionary (0 Token Auto-Translate)**: Keeps `core/dictionary.json` lean and curated; clicking **「🚀 一键应用汉化」** scans installed plugins/`SKILL.md` and safely captured runtime UI misses, auto-translates them at 0 Token cost into `.data/user-dictionary.json`, and injects immediately.
-- **Auto-Sync on Client Updates**: When enabled, automatically checks on `SessionStart` or panel open whether an Antigravity update overwrote `app.asar`, re-injects the dictionary, and auto-translates any new strings.
-- **Dual-Row Quota Progress Bar**: Displays live remaining percentage and reset countdown for both **Gemini** and **Claude** right above the sidebar Settings button (reads local status RPC directly, 0 Token cost, manual `↻` refresh).
-- **Safe & Lossless**: `WeakMap`-tracked React node updates, `88/88` adversarial & fault-injection checks, and exact SHA-256 restore against the current version's `app.asar.bak`.
-- **Native Skill Integration**: Send **`汉化antigravity`** in any conversation to trigger the bundled `antigravity-cn` Skill for AI-assisted dictionary refinement.
+- **Full UI Localization Without Touching Your Content**: Translates Settings, top menus, native context menus, dialogs, and extension panels with **5,200+ curated entries** — while strictly skipping chat messages, code blocks, editors, terminals, and protected theme/proper names.
+- **Instant EN/ZH Toggle Without Restart**: Flip the Chinese UI switch in the sidebar Control Center to switch between English and Chinese in ~2 seconds.
+- **Dual-Row Quota Bar + Hover Breakdown**: Displays remaining **Gemini / Claude** quota and reset countdowns right above Settings; hover to inspect per-group quotas, model lists, and limit tips (reads local cache by default; manual refresh on demand).
+- **Live Conversation Token Bar**: Shows cumulative **Input / Cache / Output Tokens** and context usage above the chat box with zero extra overhead.
+- **Survives Official Updates**: Enable **Auto-Sync** to automatically re-apply localization after Antigravity updates; use **One-Click Apply** for offline auto-translation of new strings or sync from the cloud dictionary.
+- **Safe & Lossless (v4.0 Hardened)**: Atomic file writes with cross-process locking, **SHA-256 backup verification** against corrupt snapshots, hash-verified plugin updates with rollback, and **88 automated regression & fault-injection tests** — restore the official English app anytime.
 
 ---
 
 ## 📦 Installation
 
-> **Zero-Barrier Setup**: Installers include **automatic Node.js 22 LTS detection & installation** (via `winget` or `npmmirror` `.msi` on Windows, `brew` on macOS).
-
-> 🤖 **AI-Assisted Install (Recommended)**: Copy and send this prompt to Antigravity or any coding agent:  
-> `Clone https://github.com/MightyNight/Antigravity-CN.git to ~/.gemini/config/plugins/Antigravity-CN, run npm install && node core/inject.mjs to install and localize Antigravity.`
+> Installers automatically check for and install **Node.js 22 LTS** if missing, and the plugin reuses Antigravity's built-in runtime — no manual dev setup required.
 
 ### Method 1: One-Line Online Install (Recommended)
 
@@ -73,16 +56,23 @@ curl -fsSL https://fastly.jsdelivr.net/gh/MightyNight/Antigravity-CN@main/instal
 curl -fsSL https://raw.githubusercontent.com/MightyNight/Antigravity-CN/main/install.sh | bash
 ```
 
-### Method 2: Portable Release Package (No CLI Needed)
+### Method 2: Windows Portable Package (No CLI Needed)
 
 1. Download `Antigravity-CN-v4.0.0.zip` from [**Latest Releases**](https://github.com/MightyNight/Antigravity-CN/releases/latest);
-2. Extract the archive and double-click **`一键安装.bat`** (auto-installs Node.js if missing, installs dependencies, and applies the initial patch);
-3. **Fully quit and restart Antigravity** (on Windows, right-click the system tray icon to quit first).
+2. Extract it and double-click **`一键安装.bat`** (auto-installs Node.js if needed, sets up the plugin, and applies the first patch);
+3. **Fully quit and reopen Antigravity** (on Windows, right-click the system tray icon to quit first).
 
-> 🍎 **macOS Dual-Track (Recommended)**: Use `node core/macos-dual-track.mjs --launch-signed` (zero-patch anonymous CDP pipe preserving Apple notarization & ShipIt auto-updates) or `--clone-app` (clones an isolated `~/Applications/Antigravity 中文.app` with `plutil` `ElectronAsarIntegrity` update). `inject.mjs` also performs a read-only Fuse check before modifying `app.asar`.
+> 🍎 **macOS Dual-Track (Signature-Safe)**: To keep Apple notarization and ShipIt auto-updates untouched, run `node core/macos-dual-track.mjs --launch-signed` (zero-patch launch), or `--clone-app` to create an isolated Chinese copy at `~/Applications/Antigravity 中文.app`.
 
-### Method 3: Manual Git Clone
+<details>
+<summary>AI-Assisted Install / Manual Git Clone</summary>
 
+**AI-Assisted Install**: Send this prompt to Antigravity or any coding assistant:
+```text
+Clone https://github.com/MightyNight/Antigravity-CN.git to ~/.gemini/config/plugins/Antigravity-CN, run npm install && node core/inject.mjs to install and localize Antigravity.
+```
+
+**Manual Git Clone**:
 ```bash
 git clone https://github.com/MightyNight/Antigravity-CN.git ~/.gemini/config/plugins/Antigravity-CN
 cd ~/.gemini/config/plugins/Antigravity-CN
@@ -91,54 +81,63 @@ npm run build
 npm run inject
 ```
 
----
-
-## 🖥️ Usage
-
-1. After restarting Antigravity, open **「Antigravity-CN」** from the left sidebar.
-2. Toggle the switches as needed:
-   - **Auto-Sync**: Automatically re-applies localization after silent client updates.
-   - **Left Sidebar Quota Bar**: Shows real-time Gemini / Claude remaining quota above Settings.
-3. Whenever `app.asar` is patched, click **「🔄 重启生效」** (click twice within 5s to confirm). Toggling **Enable Chinese UI** or **Left Sidebar Quota Bar** takes effect live without restarting.
-
-### 🔄 Check & Apply Plugin Updates
-- **One-Click Panel Update**: The sidebar panel silently checks GitHub Releases every 24h (offline-safe). When a newer version is found, click **「⬆️ 一键更新插件」** in the top banner to safely update (`git pull --ff-only` or SHA-256 verified Release ZIP) and re-inject automatically.
-- **CLI & Opt-out**:
-  ```bash
-  node scripts/check-update.mjs           # Check for updates
-  node scripts/check-update.mjs --apply   # Apply safe update
-  DISABLE_UPDATE_CHECK=1                  # Disable online update checks
-  ```
+</details>
 
 ---
 
-## 🛠️ CLI Commands (Optional)
+## 🖥️ Quick Start
+
+1. Restart Antigravity after installation and open **「Antigravity-CN」** from the left sidebar.
+2. Toggle what you want:
+   - **Enable Chinese UI**: Live EN/ZH switching with no restart needed.
+   - **Auto-Sync**: Automatically re-applies localization after official client updates.
+   - **Left Sidebar Quota Bar**: Shows Gemini / Claude quota above Settings (hover for details).
+   - **Conversation Token Bar**: Shows live Input / Cache / Output Token usage above the chat input.
+   - *(Optional runtime miss capture and plugin update notifications are available under **Advanced & Maintenance Tools**.)*
+3. Only the initial patch or dictionary updates require clicking **「🔄 重启生效」**; EN/ZH toggle, quota bar, and Token bar take effect immediately.
+4. **Plugin Updates**: The panel silently checks GitHub Releases every 24h and shows an **「⬆️ 一键更新插件」** banner when a new version is ready, or run `node scripts/check-update.mjs --apply` (`DISABLE_UPDATE_CHECK=1` to opt out).
+
+---
+
+## ❓ FAQ
+
+- **Why is the UI still English after installation?**  
+  Electron caches `app.asar` in memory while running. After the first patch, **fully quit Antigravity** (from the system tray icon, not just closing the window) and reopen it, or click **「🔄 重启生效」** in the panel.
+- **Does it consume AI tokens or touch my account?**  
+  **No.** Localization, auto-sync, the quota bar, and the Token bar all run locally (**0 Token cost**) without reading OAuth tokens, proxying traffic, or polling APIs. Tokens are only used if you explicitly send `汉化antigravity` in chat for AI-assisted translation.
+- **How do I restore the official English client?**  
+  Open **Advanced & Maintenance Tools** at the bottom of the panel and click **「↩️ 还原官方原版」**, then restart — or run `npm run restore`.
+- **What if a new client update introduces a few untranslated labels?**  
+  Click **「🚀 一键应用汉化」** (offline auto-translate) or **「☁️ 同步云端词库」** in the panel, or send `汉化antigravity` in chat to refine entries with the bundled Skill.
+
+---
+
+<details>
+<summary>🛠️ Developer Commands & Directory Structure</summary>
 
 ```bash
 npm run inject   # Unpack and inject localization into app.asar
-npm run scan     # Scan native files, SKILL.md, plugin.json, and live /main.js
-npm run review   # Run all 51 adversarial tests (including SHA-256 round-trip)
+npm run scan     # Scan native files, plugins/skills, and runtime misses
+npm run review   # Run all 88 adversarial & fault-injection tests
 npm run restore  # Restore official unpatched English app.asar
 ```
-
----
-
-## 📁 Directory Structure
 
 ```text
 Antigravity-CN/
 ├── plugin.json                 # Antigravity plugin manifest
 ├── mcp_config.json             # MCP Server configuration
 ├── hooks.json                  # SessionStart auto-sync hook
-├── CHANGELOG.md                # Release history (Chinese)
-├── install.ps1 / install.sh    # Cross-platform one-line online installers
-├── 一键安装.bat                 # Windows portable ZIP installer
-├── app/                        # MCP App single-file UI source & build output
-├── core/                       # Core engine (paths, runtime-engine, dictionary, inject, scan, review, restore)
-├── hooks/session-check.mjs     # SessionStart auto-sync script
-├── server/                     # MCP Server, config/state & detached restart helper
-└── skills/antigravity-cn/      # Incremental localization Skill specification
+├── CHANGELOG.md                # Release history
+├── install.ps1 / install.sh    # Cross-platform one-line installers
+├── 一键安装.bat                 # Windows portable installer
+├── app/                        # MCP App sidebar UI source & single-file build
+├── core/                       # Core engine (dicts, runtime, inject, scan, review, restore, macOS dual-track)
+├── hooks/                      # SessionStart auto-sync & heal scripts
+├── server/                     # MCP Server, config/state & safe restart helper
+└── skills/antigravity-cn/      # Incremental localization Skill
 ```
+
+</details>
 
 ---
 
