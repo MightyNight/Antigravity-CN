@@ -14,6 +14,8 @@ try {
 
     // 技能库动态长句前缀匹配表
     const skillPrefixes = /*__SKILL_PREFIXES_JSON__*/[];
+    // 内置技能正文只读显示层映射表（仅限 builtin/skills/<id>/SKILL.md，绝不改动磁盘原文件）
+    const builtinSkillDocs = /*__BUILTIN_SKILL_DOCS_JSON__*/{};
     let minSkillPrefixLen = Infinity;
     for (let i = 0; i < skillPrefixes.length; i++) {
         if (skillPrefixes[i] && skillPrefixes[i].prefix && skillPrefixes[i].prefix.length < minSkillPrefixLen) {
@@ -33,7 +35,10 @@ try {
         { re: /^Receive product updates, tips, and promotions from Google (.+?) via email\.$/i, rep: '通过电子邮件接收来自 Google $1 的产品更新、技巧与推广资讯。' },
         { re: /^Google (.+?) Terms of Service$/i, rep: 'Google $1 服务条款' },
         { re: /^Modified in\s+(\d+)\s+projects?$/i, rep: '修改于 $1 个项目' },
-        { re: /^(.+?)\s+needs?\s+the terminal sandbox,\s+which isn't available on this host\.$/i, rep: '$1 需要终端沙箱环境，当前主机暂不支持。' },
+        { re: /^Controls the actions the agent can take\.\s+Auto\s+needs?\s+the terminal sandbox,\s+which isn't available on this host\.$/i, rep: '控制智能体可以执行的操作。「自动审查」需要终端沙箱环境，当前主机暂不支持。' },
+        { re: /^Controls the actions the agent can take\.\s+Default\s+needs?\s+the terminal sandbox,\s+which isn't available on this host\.$/i, rep: '控制智能体可以执行的操作。默认模式需要终端沙箱环境，当前主机暂不支持。' },
+        { re: /^Controls the actions the agent can take\.\s+([^.!?]{1,40}?)\s+needs?\s+the terminal sandbox,\s+which isn't available on this host\.$/i, rep: '控制智能体可以执行的操作。$1 需要终端沙箱环境，当前主机暂不支持。' },
+        { re: /^([^.!?]{1,40}?)\s+needs?\s+the terminal sandbox,\s+which isn't available on this host\.$/i, rep: '$1 需要终端沙箱环境，当前主机暂不支持。' },
         { re: /^Select Sidebar Item (\d+)$/i, rep: '切换到侧边栏第 $1 项' },
         { re: /^Resume (\d+) comment drafts?$/i, rep: '恢复 $1 条评论草稿' },
         { re: /^Configure the browser subagent\. It requires (.+?) to be installed\. The browser subagent can be invoked by typing \/browser in the conversation input box\.$/i, rep: '配置浏览器子智能体。此功能需要安装 $1。可以在对话输入框中输入 /browser 来唤起浏览器子智能体。' },
@@ -302,9 +307,364 @@ try {
                 }
                 if (el.isConnected === false) trackedAttrElements.delete(el);
             }
+            restoreBuiltinSkillOverlays();
         } finally {
             isTranslating = false;
         }
+    }
+
+    // ========================================================
+    // 内置技能详情弹窗：只读中文显示层映射（绝不修改磁盘 SKILL.md）
+    // ========================================================
+    const BUILTIN_SKILL_PATH_RE = /(?:^|[\\/])builtin[\\/]skills[\\/]([a-z0-9_-]+)[\\/]SKILL\.md$/i;
+    const BUILTIN_SKILL_FORBIDDEN_ANCESTOR = '[data-message], .chat-message, [data-testid="message-body"], [data-testid="planner-response-text"], [data-testid="user-message-content"], .monaco-editor, .monaco-diff-editor, .cm-editor, .xterm, [data-agy-cn-widget]';
+    const builtinSkillOverlayMap = new WeakMap();
+    const trackedBuiltinSkillContainers = new Set();
+
+    function extractBuiltinSkillIdFromText(text) {
+        if (!text || typeof text !== 'string') return null;
+        const trimmed = text.trim();
+        if (trimmed.length < 18 || trimmed.length > 360) return null;
+        if (trimmed.indexOf('SKILL.md') === -1 && trimmed.indexOf('skill.md') === -1) return null;
+        const m = trimmed.match(BUILTIN_SKILL_PATH_RE);
+        if (!m || !m[1]) return null;
+        const id = m[1].toLowerCase();
+        return Object.prototype.hasOwnProperty.call(builtinSkillDocs, id) ? id : null;
+    }
+
+    function appendInlineMarkdown(parent, text) {
+        if (!text || typeof document === 'undefined' || !document.createElement) return;
+        const tokenRe = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+        let lastIdx = 0;
+        let m;
+        while ((m = tokenRe.exec(text)) !== null) {
+            if (m.index > lastIdx) {
+                parent.appendChild(document.createTextNode(text.slice(lastIdx, m.index)));
+            }
+            const tok = m[0];
+            if (tok.startsWith('`') && tok.endsWith('`')) {
+                const code = document.createElement('code');
+                code.textContent = tok.slice(1, -1);
+                parent.appendChild(code);
+            } else if (tok.startsWith('**') && tok.endsWith('**')) {
+                const strong = document.createElement('strong');
+                strong.textContent = tok.slice(2, -2);
+                parent.appendChild(strong);
+            }
+            lastIdx = m.index + tok.length;
+        }
+        if (lastIdx < text.length) {
+            parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+        }
+    }
+
+    function parseTableCells(line) {
+        let s = line.trim();
+        if (s.startsWith('|')) s = s.slice(1);
+        if (s.endsWith('|')) s = s.slice(0, -1);
+        return s.split('|').map((c) => c.trim());
+    }
+
+    function renderReadonlyMarkdown(markdownText) {
+        const frag = document.createDocumentFragment();
+        const lines = String(markdownText || '').replace(/\r\n/g, '\n').split('\n');
+        let i = 0;
+
+        while (i < lines.length) {
+            const line = lines[i];
+            const trimmed = line.trim();
+
+            if (!trimmed) {
+                i++;
+                continue;
+            }
+
+            // 围栏代码块
+            if (trimmed.startsWith('```')) {
+                const codeLines = [];
+                i++;
+                while (i < lines.length && !lines[i].trim().startsWith('```')) {
+                    codeLines.push(lines[i]);
+                    i++;
+                }
+                if (i < lines.length) i++;
+                const pre = document.createElement('pre');
+                const code = document.createElement('code');
+                code.textContent = codeLines.join('\n');
+                pre.appendChild(code);
+                frag.appendChild(pre);
+                continue;
+            }
+
+            // 水平分割线
+            if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+                frag.appendChild(document.createElement('hr'));
+                i++;
+                continue;
+            }
+
+            // 标题
+            const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+            if (headingMatch) {
+                const level = headingMatch[1].length;
+                const h = document.createElement('h' + level);
+                appendInlineMarkdown(h, headingMatch[2]);
+                frag.appendChild(h);
+                i++;
+                continue;
+            }
+
+            // 表格
+            if (trimmed.includes('|') && i + 1 < lines.length && /^\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1].trim())) {
+                const table = document.createElement('table');
+                const thead = document.createElement('thead');
+                const headTr = document.createElement('tr');
+                const headers = parseTableCells(lines[i]);
+                for (let c = 0; c < headers.length; c++) {
+                    const th = document.createElement('th');
+                    appendInlineMarkdown(th, headers[c]);
+                    headTr.appendChild(th);
+                }
+                thead.appendChild(headTr);
+                table.appendChild(thead);
+                i += 2;
+                const tbody = document.createElement('tbody');
+                while (i < lines.length && lines[i].trim().includes('|')) {
+                    const rowCells = parseTableCells(lines[i]);
+                    const tr = document.createElement('tr');
+                    for (let c = 0; c < rowCells.length; c++) {
+                        const td = document.createElement('td');
+                        appendInlineMarkdown(td, rowCells[c]);
+                        tr.appendChild(td);
+                    }
+                    tbody.appendChild(tr);
+                    i++;
+                }
+                table.appendChild(tbody);
+                frag.appendChild(table);
+                continue;
+            }
+
+            // 引用块
+            if (trimmed.startsWith('>')) {
+                const bq = document.createElement('blockquote');
+                const quoteLines = [];
+                while (i < lines.length && lines[i].trim().startsWith('>')) {
+                    quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
+                    i++;
+                }
+                const p = document.createElement('p');
+                appendInlineMarkdown(p, quoteLines.join(' '));
+                bq.appendChild(p);
+                frag.appendChild(bq);
+                continue;
+            }
+
+            // 无序列表
+            if (/^[-*+]\s+/.test(trimmed)) {
+                const ul = document.createElement('ul');
+                while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+                    const li = document.createElement('li');
+                    appendInlineMarkdown(li, lines[i].replace(/^\s*[-*+]\s+/, ''));
+                    ul.appendChild(li);
+                    i++;
+                }
+                frag.appendChild(ul);
+                continue;
+            }
+
+            // 有序列表
+            if (/^\d+\.\s+/.test(trimmed)) {
+                const ol = document.createElement('ol');
+                while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+                    const li = document.createElement('li');
+                    appendInlineMarkdown(li, lines[i].replace(/^\s*\d+\.\s+/, ''));
+                    ol.appendChild(li);
+                    i++;
+                }
+                frag.appendChild(ol);
+                continue;
+            }
+
+            // 普通段落
+            const paraLines = [];
+            while (i < lines.length) {
+                const cur = lines[i].trim();
+                if (!cur || cur.startsWith('```') || /^(#{1,4})\s+/.test(cur) || cur.startsWith('>') || /^[-*+]\s+/.test(cur) || /^\d+\.\s+/.test(cur) || /^(?:---+|\*\*\*+|___+)$/.test(cur)) {
+                    break;
+                }
+                if (cur.includes('|') && i + 1 < lines.length && /^\|?[\s:|-]+\|[\s:|-]*$/.test(lines[i + 1].trim())) {
+                    break;
+                }
+                paraLines.push(cur);
+                i++;
+            }
+            if (paraLines.length > 0) {
+                const p = document.createElement('p');
+                appendInlineMarkdown(p, paraLines.join(' '));
+                frag.appendChild(p);
+            } else {
+                i++;
+            }
+        }
+        return frag;
+    }
+
+    function findSkillDialogRoot(pathElem) {
+        if (!pathElem || !pathElem.closest) return null;
+        if (pathElem.closest(BUILTIN_SKILL_FORBIDDEN_ANCESTOR)) return null;
+        const explicitDialog = pathElem.closest('[role="dialog"], [aria-modal="true"]');
+        if (explicitDialog && !explicitDialog.closest(BUILTIN_SKILL_FORBIDDEN_ANCESTOR)) {
+            return explicitDialog;
+        }
+        let cur = pathElem.parentElement;
+        for (let depth = 0; depth < 8 && cur; depth++) {
+            if (cur === document.body || cur === document.documentElement) break;
+            if (cur.matches && cur.matches(BUILTIN_SKILL_FORBIDDEN_ANCESTOR)) return null;
+            if (cur.querySelector && cur.querySelector('.prose, [data-markdown-root], [class*="markdown"]')) {
+                return cur;
+            }
+            cur = cur.parentElement;
+        }
+        return null;
+    }
+
+    function findSkillMarkdownContainer(dialogRoot, pathElem) {
+        if (!dialogRoot || !dialogRoot.querySelectorAll) return null;
+        const candidates = dialogRoot.querySelectorAll('.prose, [data-markdown-root], [class*="markdown"]');
+        for (let i = 0; i < candidates.length; i++) {
+            const c = candidates[i];
+            if (!c || (c.getAttribute && c.getAttribute('data-agy-cn-skill-doc'))) continue;
+            if (c.contains && c.contains(pathElem)) continue;
+            if (c.closest && c.closest('[data-agy-cn-widget]')) continue;
+            return c;
+        }
+        return null;
+    }
+
+    function restoreBuiltinSkillOverlays() {
+        for (const origEl of trackedBuiltinSkillContainers) {
+            const rec = builtinSkillOverlayMap.get(origEl);
+            if (rec) {
+                try {
+                    if (rec.overlayEl && rec.overlayEl.parentElement) {
+                        rec.overlayEl.parentElement.removeChild(rec.overlayEl);
+                    }
+                    if (origEl && origEl.style) {
+                        origEl.style.display = rec.prevDisplay || '';
+                    }
+                } catch {}
+                builtinSkillOverlayMap.delete(origEl);
+            }
+            trackedBuiltinSkillContainers.delete(origEl);
+        }
+    }
+
+    function mountBuiltinSkillOverlay(mdContainer, skillId) {
+        if (!mdContainer || !mdContainer.parentElement || typeof document === 'undefined' || !document.createElement) return false;
+        const mdText = builtinSkillDocs[skillId];
+        if (!mdText) return false;
+
+        const existing = builtinSkillOverlayMap.get(mdContainer);
+        if (existing) {
+            if (existing.skillId === skillId && existing.overlayEl && existing.overlayEl.isConnected) {
+                return true;
+            }
+            try {
+                if (existing.overlayEl && existing.overlayEl.parentElement) {
+                    existing.overlayEl.parentElement.removeChild(existing.overlayEl);
+                }
+                if (mdContainer.style) mdContainer.style.display = existing.prevDisplay || '';
+            } catch {}
+            builtinSkillOverlayMap.delete(mdContainer);
+        }
+
+        const overlayEl = document.createElement('div');
+        if (mdContainer.className && typeof mdContainer.className === 'string') {
+            overlayEl.className = mdContainer.className;
+        }
+        overlayEl.setAttribute('data-agy-cn-widget', 'builtin-skill-doc');
+        overlayEl.setAttribute('data-agy-cn-skill-doc', skillId);
+
+        const banner = document.createElement('div');
+        banner.setAttribute('data-agy-cn-skill-banner', '1');
+        banner.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;margin:0 0 12px 0;border-radius:8px;font-size:12px;line-height:1.4;background:rgba(128,128,128,0.10);color:inherit;opacity:0.88;';
+
+        const note = document.createElement('span');
+        note.textContent = '只读中文显示层（Antigravity-CN 提供，未修改本地 SKILL.md 原文件）';
+
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.textContent = '查看英文原文';
+        toggleBtn.style.cssText = 'flex-shrink:0;padding:2px 8px;border-radius:6px;border:1px solid rgba(128,128,128,0.35);background:transparent;color:inherit;font-size:12px;cursor:pointer;';
+
+        const bodyWrap = document.createElement('div');
+        bodyWrap.appendChild(renderReadonlyMarkdown(mdText));
+
+        let showingOriginal = false;
+        const prevDisplay = (mdContainer.style && mdContainer.style.display) || '';
+
+        toggleBtn.addEventListener('click', () => {
+            showingOriginal = !showingOriginal;
+            if (showingOriginal) {
+                bodyWrap.style.display = 'none';
+                mdContainer.style.display = prevDisplay;
+                toggleBtn.textContent = '切换中文显示层';
+            } else {
+                mdContainer.style.display = 'none';
+                bodyWrap.style.display = '';
+                toggleBtn.textContent = '查看英文原文';
+            }
+        });
+
+        banner.appendChild(note);
+        banner.appendChild(toggleBtn);
+        overlayEl.appendChild(banner);
+        overlayEl.appendChild(bodyWrap);
+
+        isTranslating = true;
+        try {
+            mdContainer.style.display = 'none';
+            mdContainer.parentElement.insertBefore(overlayEl, mdContainer);
+            builtinSkillOverlayMap.set(mdContainer, { skillId, overlayEl, prevDisplay });
+            trackedBuiltinSkillContainers.add(mdContainer);
+        } finally {
+            isTranslating = false;
+        }
+        return true;
+    }
+
+    function tryApplyBuiltinSkillOverlayFromMarkdownEl(mdEl) {
+        if (!mdEl || mdEl.nodeType !== 1 || !mdEl.closest) return false;
+        if (mdEl.getAttribute && mdEl.getAttribute('data-agy-cn-skill-doc')) return false;
+        if (mdEl.closest(BUILTIN_SKILL_FORBIDDEN_ANCESTOR)) return false;
+        const dialogRoot = mdEl.closest('[role="dialog"], [aria-modal="true"]');
+        if (!dialogRoot || dialogRoot.closest(BUILTIN_SKILL_FORBIDDEN_ANCESTOR)) return false;
+        if (typeof document === 'undefined' || !document.createTreeWalker) return false;
+        try {
+            const walker = document.createTreeWalker(dialogRoot, 4);
+            let cur;
+            while ((cur = walker.nextNode())) {
+                if (!cur.nodeValue || (cur.nodeValue.indexOf('SKILL.md') === -1 && cur.nodeValue.indexOf('skill.md') === -1)) continue;
+                if (mdEl.contains && mdEl.contains(cur)) continue;
+                const skillId = extractBuiltinSkillIdFromText(cur.nodeValue);
+                if (skillId) {
+                    return mountBuiltinSkillOverlay(mdEl, skillId);
+                }
+            }
+        } catch {}
+        return false;
+    }
+
+    function tryApplyBuiltinSkillOverlayFromTextNode(textNode) {
+        if (!textNode || textNode.nodeType !== 3 || !textNode.parentElement) return false;
+        const skillId = extractBuiltinSkillIdFromText(textNode.nodeValue);
+        if (!skillId) return false;
+        const dialogRoot = findSkillDialogRoot(textNode.parentElement);
+        if (!dialogRoot) return false;
+        const mdContainer = findSkillMarkdownContainer(dialogRoot, textNode.parentElement);
+        if (!mdContainer) return false;
+        return mountBuiltinSkillOverlay(mdContainer, skillId);
     }
 
     function replaceTrimmed(text, trimmed, replacement) {
@@ -584,6 +944,9 @@ try {
         const val = node.nodeValue;
         if (!val || translatedNodeValues.get(node) === val) return;
         if (hasLatinRe.test(val)) {
+            if (val.indexOf('SKILL.md') !== -1 || val.indexOf('skill.md') !== -1) {
+                tryApplyBuiltinSkillOverlayFromTextNode(node);
+            }
             if (node.parentElement && shouldSkipElement(node.parentElement)) {
                 return;
             }
@@ -780,7 +1143,12 @@ try {
                 return;
             }
 
-            if (shouldSkipElement(node)) return;
+            if (shouldSkipElement(node)) {
+                if (node.matches && node.matches('.prose, [data-markdown-root], [class*="markdown"]')) {
+                    tryApplyBuiltinSkillOverlayFromMarkdownEl(node);
+                }
+                return;
+            }
 
             translateElementAttributes(node);
 

@@ -1,5 +1,19 @@
 # 更新日志 (Changelog)
 
+## v4.1.0 (2026-12-16)
+
+### ✨ 新增内置技能正文只读中文显示层 + 权限设置拼接句修复
+
+- **内置技能详情弹窗只读中文显示层（绝不修改本地 `SKILL.md`）**：
+  - 完整收录全部 **20 个** Antigravity 内置技能（`builtin/skills/*/SKILL.md`）的简体中文正文映射（`core/builtin-skill-docs.json`），在打开插件设置页的内置技能详情弹窗时自动挂载只读中文显示层，保留原文代码块、命令与文件路径；
+  - 仅通过纯 DOM API（零 `innerHTML`）安全渲染，顶部附带「查看英文原文 / 切换中文显示层」一键切换按钮，并完全兼容免重启中英热切（`restoreAllTranslations()` 无损还原）；
+  - 严格限定白名单路径（`builtin/skills/<id>/SKILL.md`）且彻底隔离聊天消息、代码编辑器、终端与用户自定义技能，绝不误伤其他区域，磁盘上的原 `SKILL.md` 文件保持 100% 原封不动。
+- **修复设置页「权限预设」拼接句漏翻**：
+  - 修复 `Controls the actions the agent can take. Auto needs the terminal sandbox, which isn't available on this host.` 因两句合并为同一文本节点、被动态正则 `^(.+?)` 吞并前半句导致中英夹杂的问题；
+  - 新增 `Auto` / `Default` 拼接句精确词条与前置优先正则，并收紧独立句通配符边界防止同类吞并回归。
+- **对抗性审查升级至 99/99 全部通过**：
+  - 新增 8 项专项回归测试，覆盖权限拼接句防吞并、20 个内置技能只读映射完整性、Windows/macOS/Linux 路径精准命中、用户自定义技能零误触以及只读渲染器零 `innerHTML` 防 XSS 校验。
+
 ## v4.0.1 (2026-12-09)
 
 ### 🐛 适配 Antigravity v2.39.0 热修复

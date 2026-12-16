@@ -17,7 +17,7 @@ import {
   isMainModule,
 } from './paths.mjs';
 import { isNonTranslatableProperNoun } from './proper-nouns.mjs';
-import { loadCoreDictionary, sanitizeDictionary, sanitizeSkillPrefixes } from './dict-loader.mjs';
+import { loadCoreDictionary, sanitizeDictionary, sanitizeSkillPrefixes, sanitizeBuiltinSkillDocs } from './dict-loader.mjs';
 import { canRestoreFromBackup } from './restore.mjs';
 
 export { INJECTION_START, INJECTION_END, computeFileSha256 };
@@ -33,6 +33,7 @@ export function buildInjectionCode(
 ) {
   const enginePath = path.join(coreDir, 'runtime-engine.js');
   const skillsPath = path.join(coreDir, 'skill-prefixes.json');
+  const builtinSkillDocsPath = path.join(coreDir, 'builtin-skill-docs.json');
   const userDictPath = path.join(dataDir, 'user-dictionary.json');
   const userSkillsPath = path.join(dataDir, 'user-skill-prefixes.json');
   const cfgPath = path.join(dataDir, 'config.json');
@@ -63,15 +64,19 @@ export function buildInjectionCode(
     }
   }
 
+  const builtinSkillDocs = sanitizeBuiltinSkillDocs(readJsonSafe(builtinSkillDocsPath, {}, { expectType: 'object' }));
+
   let code = fs.readFileSync(enginePath, 'utf8');
   const properNounsSrc = fs.readFileSync(path.join(coreDir, 'proper-nouns.mjs'), 'utf8').replace(/\bexport\s+/g, '');
   const dictJson = JSON.stringify(mergedDict).replace(/\//g, '\\u002f');
   const skillsJson = JSON.stringify(mergedSkills).replace(/\//g, '\\u002f');
+  const builtinSkillDocsJson = JSON.stringify(builtinSkillDocs).replace(/\//g, '\\u002f');
   const defaultDataDirJson = JSON.stringify(dataDir).replace(/\//g, '\\u002f');
 
   code = code.replace('/*__PROPER_NOUNS_CODE__*/function isNonTranslatableProperNoun() { return false; }', () => properNounsSrc);
   code = code.replace('/*__DICT_JSON__*/{}', () => dictJson);
   code = code.replace('/*__SKILL_PREFIXES_JSON__*/[]', () => skillsJson);
+  code = code.replace('/*__BUILTIN_SKILL_DOCS_JSON__*/{}', () => builtinSkillDocsJson);
   code = code.replace('/*__DEFAULT_DATA_DIR__*/\'\'', () => defaultDataDirJson);
   code = code.replace('/*__SHOW_QUOTA_WIDGET__*/false', () => String(showQuotaWidget));
   code = code.replace('/*__SHOW_TOKEN_WIDGET__*/true', () => String(showTokenWidget));

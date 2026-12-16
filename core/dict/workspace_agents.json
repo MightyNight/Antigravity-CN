@@ -75,6 +75,8 @@
   "Search conversations": "搜索会话",
   "Controls the actions the agent can take.": "控制智能体可以执行的操作。",
   "Controls the actions the agent can take. Modified in Outside of Project": "控制智能体可以执行的操作。（在项目外部已修改）",
+  "Controls the actions the agent can take. Auto needs the terminal sandbox, which isn't available on this host.": "控制智能体可以执行的操作。「自动审查」需要终端沙箱环境，当前主机暂不支持。",
+  "Controls the actions the agent can take. Default needs the terminal sandbox, which isn't available on this host.": "控制智能体可以执行的操作。默认模式需要终端沙箱环境，当前主机暂不支持。",
   "Agent Behavior": "智能体行为",
   "Whether the agent asks you to review its documents.": "智能体是否需要您审查其计划文档。",
   "Whether the agent asks you to review its documents. Modified in Outside of Project": "智能体是否需要您审查其计划文档。（在项目外部已修改）",

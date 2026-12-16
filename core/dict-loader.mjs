@@ -33,6 +33,24 @@ export function sanitizeSkillPrefixes(rawArr) {
   return out;
 }
 
+export function sanitizeBuiltinSkillDocs(rawObj) {
+  const out = Object.create(null);
+  if (!rawObj || typeof rawObj !== 'object' || Array.isArray(rawObj)) return out;
+  for (const [k, v] of Object.entries(rawObj)) {
+    if (typeof k !== 'string' || typeof v !== 'string') continue;
+    if (!/^[a-z0-9_-]{1,64}$/i.test(k) || FORBIDDEN_DICT_KEYS.has(k)) continue;
+    const text = v.trim();
+    if (!text || text.length > 60000) continue;
+    Object.defineProperty(out, k.toLowerCase(), {
+      value: text,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  return out;
+}
+
 export const DICT_SHARDS = [
   'common.json',
   'settings.json',

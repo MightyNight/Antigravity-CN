@@ -67,8 +67,8 @@ export async function runReview(dataDirArg, options = {}) {
   };
 
   const wrappedCode = `
-let translateTextFunc, translateNodeFunc, shouldSkipElemFunc, parseQuotaDataFunc, parseQuotaSummaryFunc, restoreAllFunc, matchTypedFunc, formatTokenCountFunc, aggregateGenMetaFunc, resolveQuotaMountFunc;
-${injectionCode.replace('(function() {', '(function() {\n  translateTextFunc = translateText;\n  translateNodeFunc = translateNode;\n  shouldSkipElemFunc = shouldSkipElement;\n  parseQuotaDataFunc = parseQuotaData;\n  parseQuotaSummaryFunc = parseQuotaSummary;\n  restoreAllFunc = restoreAllTranslations;\n  matchTypedFunc = matchTypedTemplates;\n  formatTokenCountFunc = formatTokenCount;\n  aggregateGenMetaFunc = aggregateGeneratorMetadata;\n  resolveQuotaMountFunc = resolveQuotaMount;')}
+let translateTextFunc, translateNodeFunc, shouldSkipElemFunc, parseQuotaDataFunc, parseQuotaSummaryFunc, restoreAllFunc, matchTypedFunc, formatTokenCountFunc, aggregateGenMetaFunc, resolveQuotaMountFunc, extractBuiltinSkillIdFunc, getBuiltinSkillDocsFunc;
+${injectionCode.replace('(function() {', '(function() {\n  translateTextFunc = translateText;\n  translateNodeFunc = translateNode;\n  shouldSkipElemFunc = shouldSkipElement;\n  parseQuotaDataFunc = parseQuotaData;\n  parseQuotaSummaryFunc = parseQuotaSummary;\n  restoreAllFunc = restoreAllTranslations;\n  matchTypedFunc = matchTypedTemplates;\n  formatTokenCountFunc = formatTokenCount;\n  aggregateGenMetaFunc = aggregateGeneratorMetadata;\n  resolveQuotaMountFunc = resolveQuotaMount;\n  extractBuiltinSkillIdFunc = extractBuiltinSkillIdFromText;\n  getBuiltinSkillDocsFunc = () => builtinSkillDocs;')}
 this.translateText = translateTextFunc;
 this.translateNode = translateNodeFunc;
 this.shouldSkipElement = shouldSkipElemFunc;
@@ -79,6 +79,8 @@ this.matchTypedTemplates = matchTypedFunc;
 this.formatTokenCount = formatTokenCountFunc;
 this.aggregateGeneratorMetadata = aggregateGenMetaFunc;
 this.resolveQuotaMount = resolveQuotaMountFunc;
+this.extractBuiltinSkillIdFromText = extractBuiltinSkillIdFunc;
+this.getBuiltinSkillDocs = getBuiltinSkillDocsFunc;
 `;
 
   vm.createContext(sandbox);
@@ -94,6 +96,8 @@ this.resolveQuotaMount = resolveQuotaMountFunc;
   const formatTokenCount = sandbox.formatTokenCount;
   const aggregateGeneratorMetadata = sandbox.aggregateGeneratorMetadata;
   const resolveQuotaMount = sandbox.resolveQuotaMount;
+  const extractBuiltinSkillIdFromText = sandbox.extractBuiltinSkillIdFromText;
+  const builtinSkillDocs = sandbox.getBuiltinSkillDocs();
 
   let totalTests = 0;
   let passedTests = 0;
@@ -915,6 +919,50 @@ this.resolveQuotaMount = resolveQuotaMountFunc;
         parsedStatus.scriptsExist === true &&
         parsedStatus.pluginVersion === pluginPkg.version
       )
+    );
+  }
+
+  // 15. 拼接句防吞并与内置技能正文只读显示层映射测试
+  console.log('\n【对抗性审查 15】拼接句防吞并与内置技能只读显示层映射');
+  {
+    const combinedAuto = translateText("Controls the actions the agent can take. Auto needs the terminal sandbox, which isn't available on this host.");
+    assert(
+      '权限预设拼接句（Auto）完整翻译且不残留英文前缀',
+      combinedAuto.includes('控制智能体可以执行的操作') && combinedAuto.includes('终端沙箱') && !combinedAuto.includes('Controls the actions')
+    );
+    const combinedDefault = translateText("Controls the actions the agent can take. Default needs the terminal sandbox, which isn't available on this host.");
+    assert(
+      '权限预设拼接句（Default）完整翻译且不残留英文前缀',
+      combinedDefault.includes('控制智能体可以执行的操作') && combinedDefault.includes('终端沙箱') && !combinedDefault.includes('Controls the actions')
+    );
+    const unknownPrefix = translateText("Unknown prefix sentence. Auto needs the terminal sandbox, which isn't available on this host.");
+    assert(
+      '收紧后的 terminal sandbox 正则不会吞并未知前缀句造出半中半英',
+      !unknownPrefix.includes('Unknown prefix sentence. Auto 需要终端沙箱')
+    );
+
+    const docKeys = Object.keys(builtinSkillDocs || {});
+    assert(`内置技能只读映射表已注入且覆盖完整（实际: ${docKeys.length} 项）`, docKeys.length >= 20);
+    assert(
+      'Windows 内置技能路径精确命中 migrate-agent-settings',
+      extractBuiltinSkillIdFromText('C:\\Users\\demo\\.gemini\\antigravity\\builtin\\skills\\migrate-agent-settings\\SKILL.md') === 'migrate-agent-settings'
+    );
+    assert(
+      'macOS/Linux 内置技能路径精确命中 plugin',
+      extractBuiltinSkillIdFromText('/Users/demo/.gemini/antigravity/builtin/skills/plugin/SKILL.md') === 'plugin'
+    );
+    assert(
+      '用户自定义技能路径绝不误触发内置技能显示层',
+      extractBuiltinSkillIdFromText('C:\\Users\\demo\\.gemini\\config\\skills\\my-skill\\SKILL.md') === null &&
+      extractBuiltinSkillIdFromText('/Users/demo/.gemini/config/plugins/Antigravity-CN/skills/antigravity-cn/SKILL.md') === null
+    );
+    const mdRendererSrc = injectionCode.slice(
+      injectionCode.indexOf('function renderReadonlyMarkdown('),
+      injectionCode.indexOf('function findSkillDialogRoot(')
+    );
+    assert(
+      '内置技能只读 Markdown 渲染器零 innerHTML/outerHTML/insertAdjacentHTML（防 XSS）',
+      mdRendererSrc.length > 100 && !/(?:innerHTML|outerHTML|insertAdjacentHTML)/i.test(mdRendererSrc)
     );
   }
 
