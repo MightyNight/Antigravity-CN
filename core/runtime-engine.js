@@ -176,7 +176,7 @@ try {
     /*__PROPER_NOUNS_CODE__*/function isNonTranslatableProperNoun() { return false; }
 
     function isSafeRuntimeUiCandidate(trimmed) {
-        if (!trimmed || trimmed.length < 2 || trimmed.length > 120) return false;
+        if (!trimmed || trimmed.length < 2 || trimmed.length > 180) return false;
         if (!/^[A-Z]/.test(trimmed)) return false;
         if (!/[a-z]/.test(trimmed)) return false;
         if (/[\u4e00-\u9fa5]/.test(trimmed)) return false;
@@ -803,7 +803,7 @@ try {
 
         // 6. 受控动态模板长句处理
         const firstCh6 = normalized.length >= 11 ? normalized[0].toLowerCase() : '';
-        if (firstCh6 === 'c' || firstCh6 === 'm' || firstCh6 === 'w' || firstCh6 === 's' || firstCh6 === 'a' || firstCh6 === 'r') {
+        if (firstCh6 === 'c' || firstCh6 === 'm' || firstCh6 === 'w' || firstCh6 === 's' || firstCh6 === 'a' || firstCh6 === 'r' || firstCh6 === 'e' || firstCh6 === 't' || firstCh6 === 'p' || firstCh6 === 'n' || firstCh6 === 'f') {
             let m;
             if ((m = normalized.match(/^Controls permissions for (.+?) conversations\.$/i))) {
                 return replaceTrimmed(text, trimmed, '控制' + mapSurfaceWord(m[1]) + '对话的权限。');
@@ -811,11 +811,32 @@ try {
             if ((m = normalized.match(/^Configure what the agent can do in local and (.+?) conversations\.$/i))) {
                 return replaceTrimmed(text, trimmed, '配置智能体在本地和' + mapSurfaceWord(m[1]) + '对话中可执行的操作。');
             }
+            if ((m = normalized.match(/^Configure remote control, network secrets, environment variables, and runtime settings for your local and (.+?) environments\.$/i))) {
+                return replaceTrimmed(text, trimmed, '为您的本地和' + mapSurfaceWord(m[1]) + '环境配置远程控制、网络密钥、环境变量与运行时设置。');
+            }
             if ((m = normalized.match(/^Configure global network secrets and environment variables for your (.+?) environments\.$/i))) {
                 return replaceTrimmed(text, trimmed, '为您的' + mapSurfaceWord(m[1]) + '环境配置全局网络密钥和环境变量。');
             }
             if ((m = normalized.match(/^Configure global network secrets for your (.+?) environments\.$/i))) {
                 return replaceTrimmed(text, trimmed, '为您的' + mapSurfaceWord(m[1]) + '环境配置全局网络密钥。');
+            }
+            if ((m = normalized.match(/^Error: Artifacts from (.+?) conversations are not available here\.$/i))) {
+                return replaceTrimmed(text, trimmed, '错误：此处无法访问来自' + mapSurfaceWord(m[1]) + '对话的产物工件。');
+            }
+            if ((m = normalized.match(/^The (.+?) workspace is not running$/i))) {
+                return replaceTrimmed(text, trimmed, mapSurfaceWord(m[1]) + '工作区当前未运行');
+            }
+            if ((m = normalized.match(/^Messaging subagents isn't supported in (.+?) conversations yet\.$/i))) {
+                return replaceTrimmed(text, trimmed, mapSurfaceWord(m[1]) + '对话暂不支持向子智能体发送消息。');
+            }
+            if ((m = normalized.match(/^Permanently delete your (.+?) conversations, projects, scheduled tasks, connected plugins and settings\. Data in the desktop app and your Google account are not affected\.$/i))) {
+                return replaceTrimmed(text, trimmed, '永久删除您的' + mapSurfaceWord(m[1]) + '对话、项目、定时任务、已连接插件和设置。桌面应用和您的 Google 账号中的数据不受影响。');
+            }
+            if ((m = normalized.match(/^No server is listening on port (\d+) inside the (.+?) workspace\. Start it, or ask the agent to, then retry\.$/i))) {
+                return replaceTrimmed(text, trimmed, mapSurfaceWord(m[2]) + '工作区内的 ' + m[1] + ' 端口没有正在监听的服务。请手动启动或让智能体启动后重试。');
+            }
+            if ((m = normalized.match(/^Failed to create (.+?) project$/i))) {
+                return replaceTrimmed(text, trimmed, '创建' + mapSurfaceWord(m[1]) + '项目失败');
             }
             if ((m = normalized.match(/^Manage (project|workspace) (folders|resources), agent settings, and permissions\.$/i))) {
                 return replaceTrimmed(text, trimmed, '管理' + mapSurfaceWord(m[1]) + mapSurfaceWord(m[2]) + '、智能体设置和权限。');

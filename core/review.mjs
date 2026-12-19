@@ -940,6 +940,11 @@ this.getBuiltinSkillDocs = getBuiltinSkillDocsFunc;
       '收紧后的 terminal sandbox 正则不会吞并未知前缀句造出半中半英',
       !unknownPrefix.includes('Unknown prefix sentence. Auto 需要终端沙箱')
     );
+    const runtimeEnvDesc = translateText('Configure remote control, network secrets, environment variables, and runtime settings for your local and remote environments.');
+    assert(
+      '运行环境设置描述句（local and remote environments）完整翻译',
+      runtimeEnvDesc.includes('远程控制') && runtimeEnvDesc.includes('环境变量') && !runtimeEnvDesc.includes('Configure remote control')
+    );
 
     const docKeys = Object.keys(builtinSkillDocs || {});
     assert(`内置技能只读映射表已注入且覆盖完整（实际: ${docKeys.length} 项）`, docKeys.length >= 20);

@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { resolvePaths, readJsonSafe, writeJsonAtomic, isMainModule } from './paths.mjs';
 import { isNonTranslatableProperNoun } from './proper-nouns.mjs';
-import { sanitizeDictionary, sanitizeSkillPrefixes } from './dict-loader.mjs';
+import { sanitizeDictionary, sanitizeSkillPrefixes, loadCoreDictionary } from './dict-loader.mjs';
 
 const PROTECTED_PATTERNS = [
   /https?:\/\/[^\s)"']+/g,
@@ -75,7 +75,7 @@ export async function translateEnToZh(text) {
   return null;
 }
 
-export async function autoTranslateUntranslated(dataDirArg, { maxItems = 50 } = {}) {
+export async function autoTranslateUntranslated(dataDirArg, { maxItems = 150 } = {}) {
   const paths = resolvePaths(dataDirArg);
   const report = readJsonSafe(paths.reportFile, null, { expectType: 'object' });
   if (!report) {
@@ -103,7 +103,7 @@ export async function autoTranslateUntranslated(dataDirArg, { maxItems = 50 } = 
   const userSkills = sanitizeSkillPrefixes(
     readJsonSafe(paths.userSkillPrefixesFile, [], { backupCorrupt: true, expectType: 'array' })
   );
-  const coreDict = sanitizeDictionary(readJsonSafe(path.join(paths.coreDir, 'dictionary.json'), {}, { expectType: 'object' }));
+  const coreDict = sanitizeDictionary(loadCoreDictionary(paths.coreDir));
   const coreSkills = sanitizeSkillPrefixes(readJsonSafe(path.join(paths.coreDir, 'skill-prefixes.json'), [], { expectType: 'array' }));
   const corePrefixSet = new Set(coreSkills.map((s) => s.prefix));
 
@@ -240,6 +240,29 @@ export async function syncCloudDictionary(dataDirArg) {
 
   writeJsonAtomic(dictPath, mergedCoreDict);
   writeJsonAtomic(skillsPath, mergedCoreSkills);
+
+  // 同步新增词条至 core/dict/common.json，确保分片加载器 (dict-loader.mjs) 立即生效
+  try {
+    const commonShardPath = path.join(paths.coreDir, 'dict', 'common.json');
+    if (fs.existsSync(commonShardPath)) {
+      const dictDir = path.join(paths.coreDir, 'dict');
+      const existingShardKeys = new Set();
+      for (const f of fs.readdirSync(dictDir)) {
+        if (!f.endsWith('.json')) continue;
+        const obj = sanitizeDictionary(readJsonSafe(path.join(dictDir, f), {}, { expectType: 'object' }));
+        for (const k of Object.keys(obj)) existingShardKeys.add(k);
+      }
+      const commonObj = sanitizeDictionary(readJsonSafe(commonShardPath, {}, { expectType: 'object' }));
+      let shardAdded = 0;
+      for (const [k, v] of Object.entries(cleanRemoteDict)) {
+        if (!existingShardKeys.has(k)) {
+          commonObj[k] = v;
+          shardAdded++;
+        }
+      }
+      if (shardAdded > 0) writeJsonAtomic(commonShardPath, commonObj);
+    }
+  } catch {}
 
   // Auto-prune user incremental entries now covered by core
   let prunedUserCount = 0;

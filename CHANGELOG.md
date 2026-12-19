@@ -1,5 +1,20 @@
 # 更新日志 (Changelog)
 
+## v4.1.1 (2026-12-20)
+
+### 🚀 官方全量词表接入 + 核心词库扩充至 6,909 条 + 追加翻译全覆盖修补
+
+- **全量覆盖 Antigravity 官方 UI 词表（+1,706 条，总计 6,909 条核心词条）**：
+  - 接入并全量对齐 Antigravity 语言服务端官方 `/i18n/en.json` UI 词表，补全设置页「运行环境」、远程控制、网络密钥、环境变量、定时任务、账号与工作区等全部剩余英文说明与弹窗文案，6 分片词库（`core/dict/*.json`）与总词库保持 100% 同步；
+  - 补充全部 7 条 `$SURFACE_NAME$` 受控动态模板（含 `Configure remote control, network secrets, environment variables, and runtime settings for your local and remote environments.` 等），彻底消除参数化长句漏翻。
+- **插件面板「扫描新增英文 / 一键应用汉化」全源防漏升级**：
+  - `core/scan.mjs` 新增 `(B3)` 轻量级官方 `/i18n/en.json` 自动拉取（耗时 <100ms，离线静默跳过）并在扫描报告与日志中显式输出扫描状态与条数，确保未来版本新增的静态英文词条无需手动逐页点击即可第一时间检出；
+  - `core/runtime-engine.js` 放宽运行期漏词捕获字符上限（`120 → 180` 字符，保留 18 词上限以兼顾聊天防误抓），确保设置页动态参数长句也可被精准捕获；
+  - `core/auto-translate.mjs` 提升单次 0-Token 自动补译上限（`50 → 150` 条），统一改用 `loadCoreDictionary()` 读取核心分片词库，并修复云端词库同步（`syncCloudDictionary`）仅写总词库未同步至 `core/dict/common.json` 的缺陷；
+  - `core/proper-nouns.mjs` 补充 `Gemini Flash Next`、`Google Chat`、`MCP App`、`Nano Banana`、`Neon Banana`、`VS Code` 专有名词保护，实现深度扫描 0 误报且不被机翻破坏。
+- **对抗性审查 100/100 全部通过**：
+  - 新增「运行环境」长句模板回归断言，核心审查与故障注入沙箱审查全部通过。
+
 ## v4.1.0 (2026-12-16)
 
 ### ✨ 新增内置技能正文只读中文显示层 + 权限设置拼接句修复

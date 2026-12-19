@@ -88,6 +88,28 @@ function isCleanUiCandidate(s) {
   return true;
 }
 
+async function fetchLiveI18nMessages() {
+  const addr = String(process.env.ANTIGRAVITY_LS_ADDRESS || 'localhost:5387').trim();
+  if (!/^(?:localhost|127\.0\.0\.1|\[::1\]):\d{1,5}$/.test(addr)) {
+    return null;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const res = await fetch(`http://${addr}/i18n/en.json`, { signal: controller.signal });
+    if (!res.ok) return null;
+    const ct = String(res.headers?.get?.('content-type') || '');
+    if (!ct.includes('json')) return null;
+    const data = await res.json();
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    return data;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchLiveMainBundle() {
   const addr = String(process.env.ANTIGRAVITY_LS_ADDRESS || 'localhost:5387').trim();
   if (!/^(?:localhost|127\.0\.0\.1|\[::1\]):\d{1,5}$/.test(addr)) {
@@ -207,6 +229,25 @@ export async function scanUntranslated(dataDirArg, options = {}) {
     }
   }
 
+  // (B3) 轻量扫描本机语言服务端官方全量词表 (/i18n/en.json，耗时 <100ms，离线静默跳过)
+  const liveI18n = await fetchLiveI18nMessages();
+  let liveI18nScanned = false;
+  let liveI18nCount = 0;
+  if (liveI18n) {
+    liveI18nScanned = true;
+    for (const val of Object.values(liveI18n)) {
+      const msg = typeof val === 'string' ? val : (val && typeof val.message === 'string' ? val.message : '');
+      if (!msg) continue;
+      const t = msg.trim();
+      if (t.length < 3 || t.length > 400) continue;
+      if (!/[a-zA-Z]{2,}/.test(t)) continue;
+      if (/\$[A-Z0-9_]+\$|\$\d+|\{[A-Z0-9_]+,\s*(?:plural|select)|\{[a-zA-Z0-9_]+\}|%[sd]/i.test(t)) continue;
+      if (/^[a-z0-9_.:/-]+$/.test(t) || /^[A-Z0-9_-]{2,5}$/.test(t)) continue;
+      liveI18nCount++;
+      addCandidate(t, 'i18n');
+    }
+  }
+
   // (C) 合并运行期精准捕获的 UI 漏词 (.data/runtime-missed.json)
   let runtimeMissedRaw = [];
   const parsedMissed = readJsonSafe(paths.runtimeMissedFile, [], { backupCorrupt: true, expectType: 'array' });
@@ -294,6 +335,8 @@ export async function scanUntranslated(dataDirArg, options = {}) {
 
   const report = {
     scanTime: new Date().toISOString(),
+    liveI18nScanned,
+    liveI18nCount,
     liveBundleScanned,
     liveBundleSizeMB,
     totalCandidates: candidateMap.size,
@@ -308,6 +351,7 @@ export async function scanUntranslated(dataDirArg, options = {}) {
 
   console.log('\n====================================================');
   console.log('✅ 扫描分析完成！');
+  console.log(`  - 官方词表 (/i18n/en.json): ${liveI18nScanned ? `已扫描 (${liveI18nCount} 条静态词条)` : '未检测到活跃语言服务端，已跳过'}`);
   console.log(`  - 实时前端主包 (/main.js): ${liveBundleScanned ? `已扫描 (${liveBundleSizeMB} MB)` : '按需跳过 (使用 --deep 可开启)'}`);
   console.log(`  - 扫描有效候选词条: ${report.totalCandidates} 个（运行期捕获: ${runtimeMissedRaw.length}）`);
   console.log(`  - 已汉化词条: ${report.translatedCount} 个`);
