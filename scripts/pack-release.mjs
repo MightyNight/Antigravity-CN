@@ -60,6 +60,32 @@ try {
     });
   }
 
+  // Normalize script encodings & line endings in stageRoot so Release ZIP works on any OS/locale
+  const normalizeStagedScripts = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        normalizeStagedScripts(full);
+        continue;
+      }
+      const lower = entry.name.toLowerCase();
+      if (lower.endsWith('.bat') || lower.endsWith('.cmd')) {
+        const raw = fs.readFileSync(full, 'utf8').replace(/^\uFEFF/, '');
+        const crlf = raw.replace(/\r?\n/g, '\r\n');
+        fs.writeFileSync(full, Buffer.from(crlf, 'utf8'));
+      } else if (lower.endsWith('.ps1')) {
+        const raw = fs.readFileSync(full, 'utf8').replace(/^\uFEFF/, '');
+        const crlf = raw.replace(/\r?\n/g, '\r\n');
+        fs.writeFileSync(full, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(crlf, 'utf8')]));
+      } else if (lower.endsWith('.sh')) {
+        const raw = fs.readFileSync(full, 'utf8').replace(/^\uFEFF/, '');
+        const lf = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+        fs.writeFileSync(full, Buffer.from(lf, 'utf8'));
+      }
+    }
+  };
+  normalizeStagedScripts(stageRoot);
+
   if (process.platform === 'win32') {
     const psScript = `
 Add-Type -AssemblyName System.IO.Compression.FileSystem

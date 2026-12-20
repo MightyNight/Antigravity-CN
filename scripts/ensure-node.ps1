@@ -3,6 +3,11 @@
 )
 
 $ErrorActionPreference = "Stop"
+try {
+    [Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
+    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+} catch {}
 
 function Test-NodeReady {
     try {

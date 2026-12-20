@@ -1,5 +1,19 @@
 # 更新日志 (Changelog)
 
+## v4.1.2 (2026-12-20)
+
+### 🐛 修复 Windows 10 跨语言环境运行 `.bat` 安装脚本乱码与截断报错
+
+- **根因彻底修复（`.gitattributes` + 打包层双重防御）**：
+  - 修复 Linux CI（GitHub Actions `ubuntu-latest`）打包 Release ZIP 或 GitHub 源码下载时，因缺少 `.gitattributes` 导致 `一键安装.bat` 被输出为 Unix 换行符（LF），在 Windows 10 `cmd.exe` 配合 `chcp 65001` 执行时触发字节偏移错乱（如 `echo` 被截断为 `cho`、中文提示被当成命令报错）的问题；
+  - 新增 `.gitattributes` 强制约束 `*.bat` / `*.cmd` / `*.ps1` 使用 Windows 换行符（CRLF）、`*.sh` 使用 Unix 换行符（LF）；
+  - `scripts/pack-release.mjs` 打包前自动规范化所有暂存脚本编码与换行符（`.bat`/`.cmd` 强制 UTF-8 无 BOM + CRLF、`.ps1` 强制 UTF-8 带 BOM + CRLF、`.sh` 强制 UTF-8 无 BOM + LF），确保无论在何种操作系统构建发行包，下载解压即用。
+- **跨系统语言兼容增强**：
+  - `install.ps1` 与 `scripts/ensure-node.ps1` 保持 UTF-8 带 BOM + CRLF，并显式初始化 `[Console]::InputEncoding` / `[Console]::OutputEncoding` / `$OutputEncoding` 为 UTF-8，确保英文、日文、简繁中文等任意系统语言的 Windows 10/11 均能正常解析与显示；
+  - `一键安装.bat` 保持首行纯 ASCII `@echo off` + `chcp 65001 >nul` 优先切换 UTF-8 代码页，移除过时的硬编码版本号标头。
+- **对抗性审查升级至 101/101 全部通过**：
+  - 新增 `F23` 跨语言/跨系统脚本编码与换行符自动校验用例，防止未来迭代引入裸 LF 或错误 BOM 回归。
+
 ## v4.1.1 (2026-12-20)
 
 ### 🚀 官方全量词表接入 + 核心词库扩充至 6,909 条 + 追加翻译全覆盖修补

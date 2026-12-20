@@ -1016,4 +1016,56 @@ export async function runFaultAndContractTests({ assert, paths }) {
     }
     assert('F22: install.ps1 与 scripts/ensure-node.ps1 PowerShell AST 语法零错误', psOk);
   }
+
+  // F23: 跨语言/跨系统脚本编码与换行符防御校验 (.bat CRLF 无 BOM + chcp 65001, .ps1 UTF-8 BOM CRLF, .sh LF 无 BOM)
+  {
+    const gitAttrPath = path.join(paths.pluginRoot, '.gitattributes');
+    const gitAttr = fs.existsSync(gitAttrPath) ? fs.readFileSync(gitAttrPath, 'utf8') : '';
+    const attrOk = /\*\.bat\s+text\s+eol=crlf/.test(gitAttr) && /\*\.sh\s+text\s+eol=lf/.test(gitAttr);
+
+    const batFiles = [];
+    const walkScripts = (dir, depth = 0) => {
+      if (depth > 3 || !fs.existsSync(dir)) return;
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (e.name === 'node_modules' || e.name === '.git' || e.name === '.data' || e.name === 'dist') continue;
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) walkScripts(full, depth + 1);
+        else if (/\.bat$/i.test(e.name)) batFiles.push(full);
+      }
+    };
+    walkScripts(paths.pluginRoot);
+
+    const batOk = batFiles.length > 0 && batFiles.every((f) => {
+      const buf = fs.readFileSync(f);
+      const hasBom = buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
+      if (hasBom) return false;
+      for (let i = 0; i < buf.length; i++) {
+        if (buf[i] === 0x0a && (i === 0 || buf[i - 1] !== 0x0d)) return false;
+      }
+      const txt = buf.toString('utf8');
+      const chcpIdx = txt.search(/chcp\s+65001/i);
+      const nonAsciiIdx = txt.search(/[^\x00-\x7f]/);
+      return chcpIdx >= 0 && (nonAsciiIdx === -1 || chcpIdx < nonAsciiIdx);
+    });
+
+    const psFiles = [
+      path.join(paths.pluginRoot, 'install.ps1'),
+      path.join(paths.pluginRoot, 'scripts', 'ensure-node.ps1'),
+    ];
+    const psEncOk = psFiles.every((f) => {
+      if (!fs.existsSync(f)) return false;
+      const buf = fs.readFileSync(f);
+      const hasBom = buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
+      if (!hasBom) return false;
+      for (let i = 3; i < buf.length; i++) {
+        if (buf[i] === 0x0a && buf[i - 1] !== 0x0d) return false;
+      }
+      return true;
+    });
+
+    const shBuf = fs.readFileSync(path.join(paths.pluginRoot, 'install.sh'));
+    const shOk = !(shBuf.length >= 3 && shBuf[0] === 0xef && shBuf[1] === 0xbb && shBuf[2] === 0xbf) && !shBuf.includes(0x0d);
+
+    assert('F23: .gitattributes 与 .bat(CRLF无BOM+chcp65001)/.ps1(UTF-8 BOM CRLF)/.sh(LF无BOM) 跨语言编码规范全部合规', attrOk && batOk && psEncOk && shOk);
+  }
 }

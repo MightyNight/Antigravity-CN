@@ -1,4 +1,9 @@
 ﻿$ErrorActionPreference = "Stop"
+try {
+    [Console]::InputEncoding = [System.Text.UTF8Encoding]::new($false)
+    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+} catch {}
 
 Write-Host "========================================================" -ForegroundColor Cyan
 Write-Host "   Antigravity-CN 一键在线安装脚本 (Windows)" -ForegroundColor Cyan
